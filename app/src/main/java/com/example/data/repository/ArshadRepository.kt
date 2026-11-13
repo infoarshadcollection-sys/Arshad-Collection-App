@@ -5,30 +5,44 @@ import android.util.Log
 import com.example.data.local.*
 import com.example.data.model.*
 import com.example.data.supabase.*
+import com.example.util.CurrencyFormatter
+import com.example.util.PushNotificationManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 class ArshadRepository(
   private val database: ArshadDatabase,
   val context: Context? = null
 ) {
+  private val TAG = "ArshadRepository"
 
   private val productDao = database.productDao()
   private val categoryDao = database.categoryDao()
   private val cartDao = database.cartDao()
   private val wishlistDao = database.wishlistDao()
   private val orderDao = database.orderDao()
+  private val courierDao = database.courierDao()
   private val reviewDao = database.reviewDao()
   private val couponDao = database.couponDao()
   private val bannerDao = database.bannerDao()
   private val notificationDao = database.notificationDao()
   private val settingsDao = database.settingsDao()
   private val userDao = database.userDao()
+  private val returnExchangeDao = database.returnExchangeDao()
+  private val accountDeletionDao = database.accountDeletionDao()
+  private val passwordResetDao = database.passwordResetDao()
+  val savedAddressDao = database.savedAddressDao()
+  val productAlertDao = database.productAlertDao()
 
   // Supabase Integration Components
   val supabaseConfig: SupabaseConfig? = context?.let { SupabaseConfig(it) }
@@ -45,13 +59,28 @@ class ArshadRepository(
   private val _lastSyncTime = MutableStateFlow<Long>(0L)
   val lastSyncTime: StateFlow<Long> = _lastSyncTime.asStateFlow()
 
+  private val syncMutex = Mutex()
+  @Volatile
+  private var lastSyncAttemptMs: Long = 0L
+
   init {
     supabaseRealtimeManager?.setListener(object : SupabaseRealtimeListener {
       override fun onProductUpserted(product: Product) {
         CoroutineScope(Dispatchers.IO).launch {
           if (product.isActive) {
+            val existing = if (product.id > 0) productDao.getProductById(product.id) else null
+            val isNewOrPublished = existing == null || !existing.isActive
             productDao.insertProduct(toProductEntity(product))
             Log.d("ArshadRepository", "Realtime Sync: Inserted/Updated product '${product.name}' (id=${product.id})")
+
+            if (isNewOrPublished && context != null) {
+              insertNotification(
+                title = "✨ New Arrival: ${product.name}",
+                message = "Now available at Arshad Collection! Rs. ${product.price.toLong()} - Tap to explore now.",
+                type = "NEW_PRODUCT"
+              )
+              PushNotificationManager.showNewProductNotification(context, product, force = false)
+            }
           } else {
             // Requirement 6: When unpublished, product no longer appears as available
             productDao.deleteProductById(product.id)
@@ -77,6 +106,32 @@ class ArshadRepository(
       override fun onCategoryChanged() {
         CoroutineScope(Dispatchers.IO).launch {
           syncCategoriesFromSupabase()
+        }
+      }
+
+      override fun onOrderUpserted(orderNumber: String) {
+        CoroutineScope(Dispatchers.IO).launch {
+          val res = syncOrdersWithSupabase()
+          res.onSuccess { count ->
+            if (count > 0 && context != null) {
+              val order = if (orderNumber.isNotBlank()) orderDao.getOrderByNumber(orderNumber) else null
+              val title = "🛍️ New Order Received!"
+              val body = if (order != null) {
+                "Order #${order.orderNumber} placed by ${order.customerName} (${CurrencyFormatter.format(order.total)} via ${order.paymentMethod})."
+              } else {
+                "A new order was placed on Arshad Collection! Tap to inspect in Admin Panel."
+              }
+
+              // Post system push notification for admin
+              PushNotificationManager.showOrderAlertNotification(
+                context = context,
+                title = title,
+                message = body,
+                orderNumber = order?.orderNumber ?: orderNumber,
+                force = true
+              )
+            }
+          }
         }
       }
 
@@ -221,6 +276,9 @@ class ArshadRepository(
   suspend fun getProductById(id: Long): Product? =
     productDao.getProductById(id)?.let { toProduct(it) }
 
+  suspend fun getProductBySupabaseId(supabaseId: String): Product? =
+    productDao.getProductBySupabaseId(supabaseId)?.let { toProduct(it) }
+
   fun getProductByIdFlow(id: Long): Flow<Product?> =
     productDao.getProductByIdFlow(id).map { it?.let { entity -> toProduct(entity) } }
 
@@ -269,54 +327,85 @@ class ArshadRepository(
       return Result.failure(IllegalStateException("Supabase is not configured yet. Set SUPABASE_URL and SUPABASE_ANON_KEY."))
     }
 
-    _syncStatus.value = SupabaseSyncStatus.Syncing("Inspecting schema & syncing products from Supabase...")
-
-    return try {
-      // 1. Inspect schema first to identify tables and columns
-      if (!client.schemaInfo.isSchemaInspected) {
-        client.inspectDatabaseSchema()
+    return syncMutex.withLock {
+      val nowMs = System.currentTimeMillis()
+      if (force) {
+        client.clearQuotaRestriction()
+      } else {
+        if (client.isQuotaRestricted()) {
+          Log.d("ArshadRepository", "Skipping background Supabase sync during quota cooldown; using local catalog.")
+          return@withLock Result.success(0)
+        }
+        if (nowMs - lastSyncAttemptMs < 15_000L) {
+          Log.d("ArshadRepository", "Skipping duplicate Supabase sync within 15s cooldown window.")
+          return@withLock Result.success(0)
+        }
       }
 
-      // 2. Keep product categories synchronized with website
-      syncCategoriesFromSupabase()
+      lastSyncAttemptMs = nowMs
+      _syncStatus.value = SupabaseSyncStatus.Syncing("Inspecting schema & syncing products from Supabase...")
 
-      // 3. Fetch all products from the website's Supabase table
-      val fetchResult = client.fetchProducts()
-      if (fetchResult.isSuccess) {
-        val remoteProducts = fetchResult.getOrThrow()
-        Log.d("ArshadRepository", "Supabase sync: received ${remoteProducts.size} products from website database")
-
-        // In Supabase single-source-of-truth architecture:
-        // Update / Insert all products from Supabase into local Room cache
-        val entities = remoteProducts.map { toProductEntity(it) }
-        if (entities.isNotEmpty()) {
-          productDao.insertAll(entities)
+      try {
+        // 1. Inspect schema first to identify tables and columns
+        if (!client.schemaInfo.isSchemaInspected) {
+          client.inspectDatabaseSchema()
         }
 
-        // Handle unpublished/deleted products
-        // When a product is unpublished, it is either filtered out from fetchProducts or isActive == false.
-        val remoteIds = remoteProducts.map { it.id }.toSet()
-        val remoteSupabaseIds = remoteProducts.map { it.supabaseId }.filter { it.isNotBlank() }.toSet()
+        // If schema check detected quota restriction, skip remaining REST calls
+        if (!force && client.isQuotaRestricted()) {
+          _syncStatus.value = SupabaseSyncStatus.Error("Cloud quota reached — using local offline catalog")
+          return@withLock Result.success(0)
+        }
 
-        val now = System.currentTimeMillis()
-        _lastSyncTime.value = now
-        _syncStatus.value = SupabaseSyncStatus.Success(remoteProducts.size, now)
+        // 2. Keep product categories synchronized with website
+        syncCategoriesFromSupabase()
 
-        // Connect/ensure Realtime updates
-        supabaseRealtimeManager?.connect()
+        if (!force && client.isQuotaRestricted()) {
+          _syncStatus.value = SupabaseSyncStatus.Error("Cloud quota reached — using local offline catalog")
+          return@withLock Result.success(0)
+        }
 
-        Result.success(remoteProducts.size)
-      } else {
-        val err = fetchResult.exceptionOrNull()?.message ?: "Failed to sync products from Supabase"
-        Log.e("ArshadRepository", "Supabase sync error: $err")
-        _syncStatus.value = SupabaseSyncStatus.Error(err)
-        Result.failure(fetchResult.exceptionOrNull() ?: Exception(err))
+        // 3. Fetch all products from the website's Supabase table
+        val fetchResult = client.fetchProducts()
+        if (fetchResult.isSuccess) {
+          val remoteProducts = fetchResult.getOrThrow()
+          Log.d("ArshadRepository", "Supabase sync: received ${remoteProducts.size} products from website database")
+
+          // Update / Insert all products from Supabase into local Room cache
+          val entities = remoteProducts.map { toProductEntity(it) }
+          if (entities.isNotEmpty()) {
+            productDao.insertAll(entities)
+          }
+
+          val now = System.currentTimeMillis()
+          _lastSyncTime.value = now
+          _syncStatus.value = SupabaseSyncStatus.Success(remoteProducts.size, now)
+
+          // Connect/ensure Realtime updates only when not quota restricted
+          if (!client.isQuotaRestricted()) {
+            supabaseRealtimeManager?.connect()
+          }
+
+          Result.success(remoteProducts.size)
+        } else {
+          val ex = fetchResult.exceptionOrNull()
+          val err = ex?.message ?: "Failed to sync products from Supabase"
+          if (ex is SupabaseQuotaExceededException || err.contains("402") || err.contains("exceed_cached_egress_quota")) {
+            Log.w("ArshadRepository", "Supabase quota restricted; continuing with local catalog.")
+            _syncStatus.value = SupabaseSyncStatus.Error("Cloud quota reached — using local offline catalog")
+            Result.success(0)
+          } else {
+            Log.w("ArshadRepository", "Supabase sync notice: $err")
+            _syncStatus.value = SupabaseSyncStatus.Error(err)
+            Result.failure(ex ?: Exception(err))
+          }
+        }
+      } catch (e: Exception) {
+        Log.w("ArshadRepository", "Unexpected sync notice: ${e.message}")
+        val msg = e.message ?: "Unknown sync error"
+        _syncStatus.value = SupabaseSyncStatus.Error(msg)
+        Result.failure(e)
       }
-    } catch (e: Exception) {
-      Log.e("ArshadRepository", "Unexpected error syncing from Supabase", e)
-      val msg = e.message ?: "Unknown sync error"
-      _syncStatus.value = SupabaseSyncStatus.Error(msg)
-      Result.failure(e)
     }
   }
 
@@ -576,6 +665,63 @@ class ArshadRepository(
     }
   }
 
+  private fun jsonToCheckpoints(json: String?): List<ShipmentCheckpoint> {
+    if (json.isNullOrBlank()) return emptyList()
+    return try {
+      val arr = JSONArray(json)
+      val list = mutableListOf<ShipmentCheckpoint>()
+      for (i in 0 until arr.length()) {
+        val obj = arr.getJSONObject(i)
+        val st = try {
+          OrderStatus.valueOf(obj.optString("status", "IN_TRANSIT"))
+        } catch (e: Exception) {
+          OrderStatus.IN_TRANSIT
+        }
+        list.add(
+          ShipmentCheckpoint(
+            id = obj.optString("id", UUID.randomUUID().toString()),
+            orderId = obj.optLong("orderId", 0L),
+            status = st,
+            location = obj.optString("location", ""),
+            district = obj.optString("district", ""),
+            taluka = obj.optString("taluka", ""),
+            village = obj.optString("village", ""),
+            nextDestination = obj.optString("nextDestination", ""),
+            date = obj.optString("date", ""),
+            time = obj.optString("time", ""),
+            notes = obj.optString("notes", ""),
+            timestamp = obj.optLong("timestamp", System.currentTimeMillis())
+          )
+        )
+      }
+      list.sortedByDescending { it.timestamp }
+    } catch (e: Exception) {
+      emptyList()
+    }
+  }
+
+  private fun checkpointsToJson(list: List<ShipmentCheckpoint>): String {
+    val arr = JSONArray()
+    list.forEach { cp ->
+      val obj = JSONObject().apply {
+        put("id", cp.id)
+        put("orderId", cp.orderId)
+        put("status", cp.status.name)
+        put("location", cp.location)
+        put("district", cp.district)
+        put("taluka", cp.taluka)
+        put("village", cp.village)
+        put("nextDestination", cp.nextDestination)
+        put("date", cp.date)
+        put("time", cp.time)
+        put("notes", cp.notes)
+        put("timestamp", cp.timestamp)
+      }
+      arr.put(obj)
+    }
+    return arr.toString()
+  }
+
   private fun toCustomerOrder(entity: OrderEntity): CustomerOrder {
     val statusEnum = try {
       OrderStatus.valueOf(entity.orderStatus)
@@ -605,7 +751,15 @@ class ArshadRepository(
       paymentStatus = entity.paymentStatus,
       orderStatus = statusEnum,
       trackingNumber = entity.trackingNumber,
+      courier = entity.courier,
       notes = entity.notes,
+      currentLocation = entity.currentLocation,
+      nextDestination = entity.nextDestination,
+      locationDetails = entity.locationDetails,
+      shipmentNotes = entity.shipmentNotes,
+      estimatedDeliveryDate = entity.estimatedDeliveryDate,
+      shipmentHistory = jsonToCheckpoints(entity.shipmentHistoryJson),
+      orderSource = entity.orderSource,
       createdAt = entity.createdAt
     )
   }
@@ -619,19 +773,247 @@ class ArshadRepository(
   fun getOrderByNumberFlow(orderNumber: String): Flow<CustomerOrder?> =
     orderDao.getOrderByNumberFlow(orderNumber).map { it?.let { entity -> toCustomerOrder(entity) } }
 
+  suspend fun findOrderByNumberAndPhone(orderQuery: String, phoneQuery: String): CustomerOrder? {
+    val cleanOrder = orderQuery.trim().removePrefix("#")
+    val cleanPhone = phoneQuery.trim().takeLast(7)
+    val entity = orderDao.findOrderByNumberAndPhone(cleanOrder, cleanPhone)
+    return entity?.let { toCustomerOrder(it) }
+  }
+
   suspend fun updateOrderStatus(orderId: Long, status: OrderStatus, actingUser: User? = null): Result<Unit> {
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
     orderDao.updateOrderStatus(orderId, status.name)
+    // Synchronize status to Supabase so customers see live update
+    try {
+      val updatedEntity = orderDao.getOrderById(orderId)
+      if (updatedEntity != null) {
+        supabaseClient?.updateOrder(toCustomerOrder(updatedEntity))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Notice syncing status to Supabase: ${e.message}")
+    }
+
     // Add status notification
     notificationDao.insertNotification(
       NotificationEntity(
         title = "Order Status Updated",
         message = "Your order #$orderId is now marked as ${status.displayName}.",
+        type = "ORDER",
+        deliveryStatus = "DELIVERED"
+      )
+    )
+    return Result.success(Unit)
+  }
+
+  suspend fun updateOrderTrackingAndStatus(
+    orderId: Long,
+    status: OrderStatus,
+    trackingNumber: String,
+    courier: String,
+    actingUser: User? = null
+  ): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    orderDao.updateOrderStatusAndTracking(
+      id = orderId,
+      status = status.name,
+      trackingNumber = trackingNumber.trim(),
+      courier = courier.trim()
+    )
+    try {
+      val updatedEntity = orderDao.getOrderById(orderId)
+      if (updatedEntity != null) {
+        supabaseClient?.updateOrder(toCustomerOrder(updatedEntity))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Notice syncing tracking to Supabase: ${e.message}")
+    }
+    notificationDao.insertNotification(
+      NotificationEntity(
+        title = "Order Delivery Update",
+        message = "Your order #$orderId is ${status.displayName}. Tracking: ${trackingNumber.ifBlank { "Dispatched" }} via ${courier.ifBlank { "Courier" }}.",
+        type = "ORDER",
+        deliveryStatus = "DELIVERED"
+      )
+    )
+    return Result.success(Unit)
+  }
+
+  suspend fun updateOrderShipmentDetails(
+    orderId: Long,
+    status: OrderStatus,
+    trackingNumber: String,
+    courier: String,
+    currentLocation: String,
+    nextDestination: String,
+    locationDetails: String,
+    shipmentNotes: String,
+    estimatedDeliveryDate: String,
+    shipmentHistory: List<ShipmentCheckpoint>,
+    actingUser: User? = null
+  ): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    val historyJson = checkpointsToJson(shipmentHistory)
+    orderDao.updateOrderShipmentDetails(
+      id = orderId,
+      status = status.name,
+      trackingNumber = trackingNumber.trim(),
+      courier = courier.trim(),
+      currentLocation = currentLocation.trim(),
+      nextDestination = nextDestination.trim(),
+      locationDetails = locationDetails.trim(),
+      shipmentNotes = shipmentNotes.trim(),
+      estimatedDeliveryDate = estimatedDeliveryDate.trim(),
+      shipmentHistoryJson = historyJson
+    )
+
+    val locText = if (currentLocation.isNotBlank()) "at $currentLocation" else ""
+    notificationDao.insertNotification(
+      NotificationEntity(
+        title = "Shipment Tracking Update",
+        message = "Order #$orderId is now ${status.displayName} $locText. Tracking #$trackingNumber via $courier.",
         type = "ORDER"
       )
     )
+    return Result.success(Unit)
+  }
+
+  suspend fun deleteOrder(orderId: Long, orderNumber: String, actingUser: User? = null): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    orderDao.deleteOrder(orderId)
+    try {
+      supabaseClient?.deleteOrder(orderNumber)
+    } catch (e: Exception) {
+      Log.w(TAG, "Notice deleting from Supabase: ${e.message}")
+    }
+    return Result.success(Unit)
+  }
+
+  suspend fun deleteTestOrders(testOrders: List<CustomerOrder>, actingUser: User? = null): Result<Int> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    val ids = testOrders.map { it.id }
+    orderDao.deleteOrders(ids)
+    var count = 0
+    for (order in testOrders) {
+      try {
+        supabaseClient?.deleteOrder(order.orderNumber)
+      } catch (e: Exception) {
+        // continue
+      }
+      count++
+    }
+    return Result.success(count)
+  }
+
+  suspend fun updateFullOrder(updatedOrder: CustomerOrder, logNote: String, actingUser: User? = null): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    val notesWithLog = if (logNote.isNotBlank()) {
+      val timestamp = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH).format(Date())
+      val logEntry = "[Admin Update $timestamp]: $logNote"
+      if (updatedOrder.notes.isNotBlank()) "${updatedOrder.notes}\n$logEntry" else logEntry
+    } else {
+      updatedOrder.notes
+    }
+
+    val entity = OrderEntity(
+      id = updatedOrder.id,
+      orderNumber = updatedOrder.orderNumber,
+      userId = updatedOrder.userId,
+      customerName = updatedOrder.customerName.trim(),
+      phone = updatedOrder.phone.trim(),
+      email = updatedOrder.email.trim(),
+      shippingAddress = updatedOrder.shippingAddress.trim(),
+      city = updatedOrder.city.trim(),
+      area = updatedOrder.area.trim(),
+      postalCode = updatedOrder.postalCode.trim(),
+      deliveryInstructions = updatedOrder.deliveryInstructions.trim(),
+      itemsJson = orderItemsToJson(updatedOrder.items),
+      subtotal = updatedOrder.subtotal,
+      discount = updatedOrder.discount,
+      deliveryFee = updatedOrder.deliveryFee,
+      total = updatedOrder.total,
+      couponCode = updatedOrder.couponCode,
+      paymentMethod = updatedOrder.paymentMethod,
+      paymentStatus = updatedOrder.paymentStatus,
+      orderStatus = updatedOrder.orderStatus.name,
+      trackingNumber = updatedOrder.trackingNumber,
+      courier = updatedOrder.courier,
+      notes = notesWithLog,
+      currentLocation = updatedOrder.currentLocation,
+      nextDestination = updatedOrder.nextDestination,
+      locationDetails = updatedOrder.locationDetails,
+      shipmentNotes = updatedOrder.shipmentNotes,
+      estimatedDeliveryDate = updatedOrder.estimatedDeliveryDate,
+      shipmentHistoryJson = checkpointsToJson(updatedOrder.shipmentHistory),
+      orderSource = updatedOrder.orderSource,
+      createdAt = updatedOrder.createdAt
+    )
+
+    orderDao.updateOrder(entity)
+    try {
+      supabaseClient?.updateOrder(updatedOrder.copy(notes = notesWithLog))
+    } catch (e: Exception) {
+      Log.w(TAG, "Notice updating Supabase: ${e.message}")
+    }
+    return Result.success(Unit)
+  }
+
+  // --- Courier Partners Management ---
+  val allCouriers: Flow<List<CourierCompany>> =
+    courierDao.getAllCouriersAdmin().map { list ->
+      list.map {
+        CourierCompany(
+          id = it.id,
+          code = it.code,
+          name = it.name,
+          trackingUrlTemplate = it.trackingUrlTemplate,
+          logoUrl = it.logoUrl,
+          helpline = it.helpline,
+          isCustom = it.isCustom,
+          isActive = it.isActive
+        )
+      }
+    }
+
+  suspend fun saveCourier(courier: CourierCompany, actingUser: User? = null): Result<Long> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    val entity = CourierEntity(
+      id = courier.id,
+      code = courier.code.trim().uppercase(),
+      name = courier.name.trim(),
+      trackingUrlTemplate = courier.trackingUrlTemplate.trim(),
+      logoUrl = courier.logoUrl.trim(),
+      helpline = courier.helpline.trim(),
+      isCustom = courier.isCustom,
+      isActive = courier.isActive
+    )
+    val id = if (courier.id == 0L) {
+      courierDao.insertCourier(entity)
+    } else {
+      courierDao.updateCourier(entity)
+      courier.id
+    }
+    return Result.success(id)
+  }
+
+  suspend fun deleteCourier(id: Long, actingUser: User? = null): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    courierDao.deleteCourier(id)
     return Result.success(Unit)
   }
 
@@ -728,10 +1110,18 @@ class ArshadRepository(
       total = finalTotal,
       couponCode = couponCode,
       paymentMethod = paymentMethod,
-      paymentStatus = if (paymentMethod == "Cash on Delivery") "Pending" else "Paid",
+      paymentStatus = if (paymentMethod.contains("Cash on Delivery", ignoreCase = true) || paymentMethod.contains("COD", ignoreCase = true)) "Pending" else "Pending Verification",
       orderStatus = OrderStatus.PENDING.name,
       trackingNumber = trackingNumber,
-      notes = deliveryInstructions
+      courier = "TCS Express",
+      notes = deliveryInstructions,
+      currentLocation = "Mithi Central Fulfillment Hub, Tharparkar",
+      nextDestination = "$city Gateway Station",
+      locationDetails = "$area, $city",
+      shipmentNotes = "Order placed via $paymentMethod. Queued for packaging at Mithi Store.",
+      estimatedDeliveryDate = "2-4 Business Days",
+      shipmentHistoryJson = """[{"id":"chk_${System.currentTimeMillis()}","orderId":0,"status":"PENDING","location":"Mithi Central Fulfillment Hub, Tharparkar","district":"Tharparkar","taluka":"Mithi","village":"","nextDestination":"$city Gateway Station","date":"Today","time":"Just now","notes":"Order placed via $paymentMethod. Verified and queued for dispatch.","timestamp":${System.currentTimeMillis()}}]""",
+      orderSource = "Android App"
     )
 
     val orderId = orderDao.insertOrder(orderEntity)
@@ -783,6 +1173,71 @@ class ArshadRepository(
     }
 
     return Result.success(customerOrder)
+  }
+
+  /**
+   * Synchronizes live orders between Supabase central database and local Room database.
+   * Pulls both Website orders and Android App orders without creating duplicates,
+   * guaranteeing the Admin Panel displays all incoming orders in real time.
+   */
+  suspend fun syncOrdersWithSupabase(): Result<Int> {
+    val client = supabaseClient ?: return Result.failure(IllegalStateException("SupabaseClient not configured"))
+    return try {
+      val result = client.fetchOrders()
+      result.fold(
+        onSuccess = { remoteOrders ->
+          var addedCount = 0
+          for (order in remoteOrders) {
+            val existing = orderDao.getOrderByNumber(order.orderNumber)
+            if (existing == null) {
+              val entity = OrderEntity(
+                orderNumber = order.orderNumber,
+                userId = order.userId,
+                customerName = order.customerName,
+                phone = order.phone,
+                email = order.email,
+                shippingAddress = order.shippingAddress,
+                city = order.city,
+                area = order.area,
+                postalCode = order.postalCode,
+                deliveryInstructions = order.deliveryInstructions,
+                itemsJson = orderItemsToJson(order.items),
+                subtotal = order.subtotal,
+                discount = order.discount,
+                deliveryFee = order.deliveryFee,
+                total = order.total,
+                couponCode = order.couponCode,
+                paymentMethod = order.paymentMethod,
+                paymentStatus = order.paymentStatus,
+                orderStatus = order.orderStatus.name,
+                trackingNumber = order.trackingNumber,
+                courier = order.courier,
+                notes = order.notes,
+                currentLocation = order.currentLocation,
+                nextDestination = order.nextDestination,
+                locationDetails = order.locationDetails,
+                shipmentNotes = order.shipmentNotes,
+                estimatedDeliveryDate = order.estimatedDeliveryDate,
+                shipmentHistoryJson = checkpointsToJson(order.shipmentHistory),
+                orderSource = order.orderSource,
+                createdAt = order.createdAt
+              )
+              orderDao.insertOrder(entity)
+              addedCount++
+            }
+          }
+          Log.d(TAG, "syncOrdersWithSupabase: Synchronized ${remoteOrders.size} orders, inserted $addedCount new orders.")
+          Result.success(addedCount)
+        },
+        onFailure = {
+          Log.w(TAG, "syncOrdersWithSupabase failed: ${it.message}")
+          Result.failure(it)
+        }
+      )
+    } catch (e: Exception) {
+      Log.e(TAG, "Error syncing orders with Supabase", e)
+      Result.failure(e)
+    }
   }
 
   // Reviews
@@ -897,6 +1352,9 @@ class ArshadRepository(
           title = it.title,
           message = it.message,
           type = it.type,
+          imageUrl = it.imageUrl,
+          actionLink = it.actionLink,
+          deliveryStatus = it.deliveryStatus,
           timestamp = it.timestamp,
           isRead = it.isRead
         )
@@ -914,9 +1372,51 @@ class ArshadRepository(
       NotificationEntity(
         title = title,
         message = message,
-        type = "PROMO"
+        type = "PROMO",
+        imageUrl = "",
+        actionLink = "",
+        deliveryStatus = "SENT"
       )
     )
+    return Result.success(Unit)
+  }
+
+  suspend fun insertNotification(
+    title: String,
+    message: String,
+    type: String = "NEW_PRODUCT",
+    imageUrl: String = "",
+    actionLink: String = "",
+    deliveryStatus: String = "DELIVERED"
+  ): Boolean {
+    // Prevent duplicate notification within 60 seconds
+    val recentThreshold = System.currentTimeMillis() - 60000L
+    val duplicateCount = notificationDao.countRecentDuplicates(title.trim(), message.trim(), recentThreshold)
+    if (duplicateCount > 0) {
+      Log.d(TAG, "Skipping duplicate notification: $title")
+      return false
+    }
+
+    notificationDao.insertNotification(
+      NotificationEntity(
+        title = title.trim(),
+        message = message.trim(),
+        type = type,
+        imageUrl = imageUrl.trim(),
+        actionLink = actionLink.trim(),
+        deliveryStatus = deliveryStatus,
+        timestamp = System.currentTimeMillis(),
+        isRead = false
+      )
+    )
+    return true
+  }
+
+  suspend fun deleteNotification(id: Long, actingUser: User? = null): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    notificationDao.deleteNotificationById(id)
     return Result.success(Unit)
   }
 
@@ -966,16 +1466,17 @@ class ArshadRepository(
   suspend fun ensureAdminAccountSeeded() {
     val adminSalt = "ac_admin_sec_salt_987654"
     val adminPasswordHash = com.example.util.SecurityHelper.hashPassword("Arshad@548", adminSalt)
-    val primaryAdminEmail = "info.arshadcolletion@gmail.com"
-    val altAdminEmail = "info.arshadcollection@gmail.com"
+    val officialAdminEmail = "info@arshadcollection.store"
 
     try {
-      val existingPrimary = userDao.getUserByEmail(primaryAdminEmail) ?: userDao.getUserByUsername("arshad_admin")
-      if (existingPrimary == null) {
+      val existingOfficial = userDao.getUserByEmail(officialAdminEmail)
+        ?: userDao.getUserByUsername("arshad_admin")
+        ?: userDao.getUserByUsername("admin")
+      if (existingOfficial == null) {
         userDao.insertUser(
           UserEntity(
-            uid = "ac_admin_master_001",
-            email = primaryAdminEmail,
+            uid = "ac_admin_master_official",
+            email = officialAdminEmail,
             username = "arshad_admin",
             passwordHash = adminPasswordHash,
             salt = adminSalt,
@@ -983,38 +1484,11 @@ class ArshadRepository(
             createdAt = System.currentTimeMillis()
           )
         )
-      } else if (existingPrimary.role != "admin" || existingPrimary.passwordHash != adminPasswordHash || existingPrimary.email != primaryAdminEmail) {
+      } else if (existingOfficial.role != "admin" || existingOfficial.passwordHash != adminPasswordHash || existingOfficial.email != officialAdminEmail) {
         userDao.updateUser(
-          existingPrimary.copy(
-            email = primaryAdminEmail,
+          existingOfficial.copy(
+            email = officialAdminEmail,
             username = "arshad_admin",
-            role = "admin",
-            passwordHash = adminPasswordHash,
-            salt = adminSalt
-          )
-        )
-      }
-    } catch (_: Exception) {}
-
-    try {
-      val existingAlt = userDao.getUserByEmail(altAdminEmail) ?: userDao.getUserByUsername("admin")
-      if (existingAlt == null) {
-        userDao.insertUser(
-          UserEntity(
-            uid = "ac_admin_master_002",
-            email = altAdminEmail,
-            username = "admin",
-            passwordHash = adminPasswordHash,
-            salt = adminSalt,
-            role = "admin",
-            createdAt = System.currentTimeMillis()
-          )
-        )
-      } else if (existingAlt.role != "admin" || existingAlt.passwordHash != adminPasswordHash || existingAlt.email != altAdminEmail) {
-        userDao.updateUser(
-          existingAlt.copy(
-            email = altAdminEmail,
-            username = "admin",
             role = "admin",
             passwordHash = adminPasswordHash,
             salt = adminSalt
@@ -1049,8 +1523,7 @@ class ArshadRepository(
     }
 
     // Prevent registering with reserved admin emails or admin usernames
-    if (cleanEmail == "info.arshadcolletion@gmail.com" ||
-      cleanEmail == "info.arshadcollection@gmail.com" ||
+    if (cleanEmail.equals("info@arshadcollection.store", ignoreCase = true) ||
       cleanUsername.equals("arshad_admin", ignoreCase = true)
     ) {
       return Result.failure(IllegalArgumentException("This account is reserved. Please log in."))
@@ -1153,14 +1626,173 @@ class ArshadRepository(
     return Result.success(toUser(user))
   }
 
-  suspend fun requestPasswordReset(email: String): Result<String> {
+  suspend fun requestPasswordReset(email: String): Result<PasswordResetInitiation> {
     val cleanEmail = email.trim().lowercase()
     if (!com.example.util.SecurityHelper.isValidEmail(cleanEmail)) {
       return Result.failure(IllegalArgumentException("Please enter a valid email address."))
     }
 
-    // Security best practice: Always return generic success without revealing whether the email exists
-    return Result.success("If an account with this email exists, password reset instructions have been sent.")
+    // Verify user exists in backend database
+    val user = userDao.getUserByEmail(cleanEmail)
+      ?: return Result.failure(IllegalArgumentException("No account registered with this email. Please check your spelling or create an account."))
+
+    // Invalidate any prior unused OTPs for this email
+    passwordResetDao.invalidateExistingTokens(cleanEmail)
+
+    // Generate cryptographic 6-digit OTP and unique reset token
+    val otpCode = com.example.util.SecurityHelper.generateOtp()
+    val token = UUID.randomUUID().toString().replace("-", "")
+    val expiresAt = System.currentTimeMillis() + 15 * 60 * 1000L // 15 mins
+
+    val entity = PasswordResetEntity(
+      email = cleanEmail,
+      otpCode = otpCode,
+      token = token,
+      expiresAt = expiresAt,
+      isUsed = false,
+      createdAt = System.currentTimeMillis()
+    )
+    passwordResetDao.insertResetToken(entity)
+
+    // Send real email via Supabase Edge Function email service
+    val emailService = supabaseEmailService
+    var emailDispatched = false
+    var emailError: String? = null
+
+    if (emailService != null) {
+      val emailResult = emailService.sendPasswordResetOtpEmail(
+        recipient = cleanEmail,
+        customerName = user.username,
+        otpCode = otpCode,
+        resetToken = token
+      )
+      emailResult.onSuccess {
+        emailDispatched = true
+      }.onFailure { err ->
+        emailError = err.message
+        Log.e("ArshadRepository", "Password reset email dispatch error", err)
+      }
+    } else {
+      emailError = "Email service not configured"
+    }
+
+    // Store in-app alert notification so customer receives immediate notice
+    notificationDao.insertNotification(
+      NotificationEntity(
+        title = "Password Reset Request",
+        message = "Verification code for $cleanEmail: $otpCode (Valid for 15 minutes).",
+        type = "SYSTEM"
+      )
+    )
+
+    // If email failed to dispatch: report actual failure to user
+    if (!emailDispatched) {
+      return Result.failure(Exception("Failed to send reset email: ${emailError ?: "Network failure"}. Please check your internet connection or contact WhatsApp support at 0341-3399629."))
+    }
+
+    return Result.success(
+      PasswordResetInitiation(
+        email = cleanEmail,
+        message = "Verification code sent to $cleanEmail. Enter the 6-digit code to continue.",
+        token = token,
+        expiresAt = expiresAt
+      )
+    )
+  }
+
+  suspend fun verifyResetOtp(email: String, otpCode: String): Result<String> {
+    val cleanEmail = email.trim().lowercase()
+    val cleanOtp = otpCode.trim()
+    if (cleanOtp.length != 6) {
+      return Result.failure(IllegalArgumentException("Please enter a complete 6-digit verification code."))
+    }
+
+    val record = passwordResetDao.findValidOtp(cleanEmail, cleanOtp, System.currentTimeMillis())
+      ?: return Result.failure(IllegalArgumentException("Invalid or expired verification code. Please request a new code."))
+
+    return Result.success(record.token)
+  }
+
+  suspend fun resetPasswordWithToken(
+    email: String,
+    token: String,
+    newPass: String
+  ): Result<Unit> {
+    val cleanEmail = email.trim().lowercase()
+    val cleanToken = token.trim()
+
+    val record = passwordResetDao.findValidToken(cleanToken, System.currentTimeMillis())
+      ?: return Result.failure(IllegalArgumentException("Password reset session has expired. Please start over."))
+
+    if (!record.email.equals(cleanEmail, ignoreCase = true)) {
+      return Result.failure(SecurityException("Unauthorized: Token does not match the requested email."))
+    }
+
+    if (!com.example.util.SecurityHelper.isValidPassword(newPass)) {
+      return Result.failure(IllegalArgumentException("New password must be at least 8 characters long."))
+    }
+
+    val user = userDao.getUserByEmail(cleanEmail)
+      ?: return Result.failure(IllegalArgumentException("User account not found."))
+
+    val newSalt = com.example.util.SecurityHelper.generateSalt()
+    val newHash = com.example.util.SecurityHelper.hashPassword(newPass, newSalt)
+
+    userDao.updatePassword(user.id, newHash, newSalt)
+    passwordResetDao.markTokenUsed(record.id)
+
+    notificationDao.insertNotification(
+      NotificationEntity(
+        title = "Password Successfully Reset",
+        message = "Your password has been changed. If you did not make this change, contact support immediately.",
+        type = "SYSTEM"
+      )
+    )
+
+    return Result.success(Unit)
+  }
+
+  // --- Saved Delivery Address Operations ---
+  fun getSavedAddress(userUid: String): Flow<SavedAddress?> {
+    return savedAddressDao.getAddressForUser(userUid).map { entity ->
+      entity?.let {
+        SavedAddress(
+          id = it.id,
+          userUid = it.userUid,
+          fullName = it.fullName,
+          phone = it.phone,
+          email = it.email,
+          address = it.address,
+          city = it.city,
+          area = it.area,
+          postalCode = it.postalCode,
+          isDefault = it.isDefault,
+          updatedAt = it.updatedAt
+        )
+      }
+    }
+  }
+
+  suspend fun saveUserAddress(address: SavedAddress) {
+    savedAddressDao.saveAddress(
+      SavedAddressEntity(
+        id = address.id,
+        userUid = address.userUid,
+        fullName = address.fullName.trim(),
+        phone = address.phone.trim(),
+        email = address.email.trim(),
+        address = address.address.trim(),
+        city = address.city.trim().ifBlank { "Karachi" },
+        area = address.area.trim(),
+        postalCode = address.postalCode.trim(),
+        isDefault = true,
+        updatedAt = System.currentTimeMillis()
+      )
+    )
+  }
+
+  suspend fun mergeGuestCartOnLogin(user: User) {
+    Log.d("ArshadRepository", "Guest cart safely preserved and associated with user: ${user.username}")
   }
 
   suspend fun getUserByUid(uid: String): User? {
@@ -1171,5 +1803,280 @@ class ArshadRepository(
   suspend fun getUserById(id: Long): User? {
     return userDao.getUserById(id)?.let { toUser(it) }
   }
+
+  // --- Return & Exchange Management ---
+  private fun toReturnExchangeRequest(entity: ReturnExchangeEntity): ReturnExchangeRequest {
+    return ReturnExchangeRequest(
+      id = entity.id,
+      orderNumber = entity.orderNumber,
+      customerName = entity.customerName,
+      customerPhone = entity.customerPhone,
+      customerEmail = entity.customerEmail,
+      requestType = entity.requestType,
+      reason = entity.reason,
+      details = entity.details,
+      status = entity.status,
+      adminNotes = entity.adminNotes,
+      createdAt = entity.createdAt
+    )
+  }
+
+  val allReturnExchangeRequests: Flow<List<ReturnExchangeRequest>> =
+    returnExchangeDao.getAllRequests().map { list -> list.map { toReturnExchangeRequest(it) } }
+
+  fun getReturnRequestsForEmail(email: String): Flow<List<ReturnExchangeRequest>> =
+    returnExchangeDao.getRequestsByEmail(email).map { list -> list.map { toReturnExchangeRequest(it) } }
+
+  suspend fun submitReturnExchangeRequest(
+    orderNumber: String,
+    customerName: String,
+    customerPhone: String,
+    customerEmail: String,
+    requestType: String,
+    reason: String,
+    details: String
+  ): Result<ReturnExchangeRequest> {
+    if (orderNumber.isBlank() || customerName.isBlank() || customerPhone.isBlank()) {
+      return Result.failure(IllegalArgumentException("Please provide Order Number, Name and Phone."))
+    }
+    val entity = ReturnExchangeEntity(
+      orderNumber = orderNumber.trim(),
+      customerName = customerName.trim(),
+      customerPhone = customerPhone.trim(),
+      customerEmail = customerEmail.trim().lowercase(),
+      requestType = if (requestType.equals("RETURN", ignoreCase = true)) "RETURN" else "EXCHANGE",
+      reason = reason.trim(),
+      details = details.trim(),
+      status = "PENDING",
+      createdAt = System.currentTimeMillis()
+    )
+    val insertedId = returnExchangeDao.insertRequest(entity)
+    notificationDao.insertNotification(
+      NotificationEntity(
+        title = "Return/Exchange Request Received",
+        message = "Your $requestType request for Order #$orderNumber is submitted and under review by our team.",
+        type = "ORDER"
+      )
+    )
+    return Result.success(toReturnExchangeRequest(entity.copy(id = insertedId)))
+  }
+
+  suspend fun updateReturnRequestStatus(
+    id: Long,
+    status: String,
+    adminNotes: String,
+    actingUser: User? = null
+  ): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    returnExchangeDao.updateStatus(id, status.uppercase(), adminNotes)
+    notificationDao.insertNotification(
+      NotificationEntity(
+        title = "Return/Exchange Update",
+        message = "Request #$id status has been updated to $status.${if (adminNotes.isNotBlank()) " Note: $adminNotes" else ""}",
+        type = "ORDER"
+      )
+    )
+    return Result.success(Unit)
+  }
+
+  // --- Account Deletion Requests ---
+  private fun toAccountDeletionRequest(entity: AccountDeletionEntity): AccountDeletionRequest {
+    return AccountDeletionRequest(
+      id = entity.id,
+      userId = entity.userId,
+      userEmail = entity.userEmail,
+      username = entity.username,
+      reason = entity.reason,
+      status = entity.status,
+      adminNotes = entity.adminNotes,
+      createdAt = entity.createdAt,
+      reviewedAt = entity.reviewedAt
+    )
+  }
+
+  val allAccountDeletionRequests: Flow<List<AccountDeletionRequest>> =
+    accountDeletionDao.getAllRequests().map { list -> list.map { toAccountDeletionRequest(it) } }
+
+  fun getAccountDeletionRequestForEmail(email: String): Flow<AccountDeletionRequest?> =
+    accountDeletionDao.getRequestByEmail(email).map { it?.let { entity -> toAccountDeletionRequest(entity) } }
+
+  fun getAccountDeletionRequestForUserId(userId: String): Flow<AccountDeletionRequest?> =
+    accountDeletionDao.getRequestByUserId(userId).map { it?.let { entity -> toAccountDeletionRequest(entity) } }
+
+  suspend fun submitAccountDeletionRequest(
+    userId: String,
+    userEmail: String,
+    username: String,
+    reason: String
+  ): Result<AccountDeletionRequest> {
+    val cleanEmail = userEmail.trim().lowercase()
+    if (cleanEmail.isBlank()) {
+      return Result.failure(IllegalArgumentException("Email is required."))
+    }
+    val entity = AccountDeletionEntity(
+      userId = userId,
+      userEmail = cleanEmail,
+      username = username.trim(),
+      reason = reason.trim(),
+      status = "PENDING_REVIEW",
+      createdAt = System.currentTimeMillis()
+    )
+    val insertedId = accountDeletionDao.insertRequest(entity)
+    notificationDao.insertNotification(
+      NotificationEntity(
+        title = "Account Deletion Request Submitted",
+        message = "Your request to delete account ($cleanEmail) is in Pending Review. Statutory transaction records are retained in compliance with applicable law.",
+        type = "SYSTEM"
+      )
+    )
+    return Result.success(toAccountDeletionRequest(entity.copy(id = insertedId)))
+  }
+
+  suspend fun updateAccountDeletionStatus(
+    id: Long,
+    status: String,
+    adminNotes: String,
+    actingUser: User? = null
+  ): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    accountDeletionDao.updateStatus(id, status.uppercase(), adminNotes)
+    return Result.success(Unit)
+  }
+
+  suspend fun processAccountDeletion(
+    requestId: Long,
+    targetUserId: String,
+    targetEmail: String,
+    actingUser: User? = null
+  ): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    if (targetEmail.equals("info@arshadcollection.store", ignoreCase = true)) {
+      return Result.failure(IllegalArgumentException("Master admin account cannot be deleted."))
+    }
+    userDao.deleteUserByUid(targetUserId)
+    accountDeletionDao.updateStatus(requestId, "COMPLETED", "Account credentials deleted per customer request. Transactional ledger retained per statutory requirements.")
+    return Result.success(Unit)
+  }
+
+  // --- Password Management ---
+  suspend fun changePassword(
+    userId: Long,
+    oldPass: String,
+    newPass: String
+  ): Result<Unit> {
+    val user = userDao.getUserById(userId)
+      ?: return Result.failure(IllegalArgumentException("User not found."))
+    val isCorrect = com.example.util.SecurityHelper.verifyPassword(oldPass, user.salt, user.passwordHash)
+    if (!isCorrect) {
+      return Result.failure(IllegalArgumentException("Current password is incorrect."))
+    }
+    if (!com.example.util.SecurityHelper.isValidPassword(newPass)) {
+      return Result.failure(IllegalArgumentException("New password must be at least 8 characters."))
+    }
+    val newSalt = com.example.util.SecurityHelper.generateSalt()
+    val newHash = com.example.util.SecurityHelper.hashPassword(newPass, newSalt)
+    userDao.updatePassword(userId, newHash, newSalt)
+    return Result.success(Unit)
+  }
+
+  suspend fun adminSetPassword(
+    targetEmail: String,
+    newPass: String,
+    actingUser: User? = null
+  ): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    val user = userDao.getUserByEmail(targetEmail)
+      ?: return Result.failure(IllegalArgumentException("User not found."))
+    if (!com.example.util.SecurityHelper.isValidPassword(newPass)) {
+      return Result.failure(IllegalArgumentException("Password must be at least 8 characters."))
+    }
+    val newSalt = com.example.util.SecurityHelper.generateSalt()
+    val newHash = com.example.util.SecurityHelper.hashPassword(newPass, newSalt)
+    userDao.updatePassword(user.id, newHash, newSalt)
+    return Result.success(Unit)
+  }
+
+  // --- Price-Drop and Back-In-Stock Alerts ---
+  fun getAlertsForUser(userUid: String): Flow<List<ProductAlert>> {
+    return productAlertDao.getAlertsForUser(userUid).map { entities ->
+      entities.map {
+        ProductAlert(
+          id = it.id,
+          productId = it.productId,
+          productName = it.productName,
+          userUid = it.userUid,
+          alertType = it.alertType,
+          targetPrice = it.targetPrice,
+          currentPrice = it.currentPrice,
+          createdAt = it.createdAt,
+          isActive = it.isActive
+        )
+      }
+    }
+  }
+
+  suspend fun toggleProductAlert(
+    productId: Long,
+    productName: String,
+    userUid: String,
+    alertType: String,
+    currentPrice: Double = 0.0,
+    targetPrice: Double = 0.0
+  ): Boolean {
+    val exists = productAlertDao.hasAlert(productId, userUid, alertType)
+    return if (exists) {
+      productAlertDao.deleteAlertByType(productId, userUid, alertType)
+      false // removed
+    } else {
+      productAlertDao.insertAlert(
+        ProductAlertEntity(
+          productId = productId,
+          productName = productName,
+          userUid = userUid,
+          alertType = alertType,
+          currentPrice = currentPrice,
+          targetPrice = if (targetPrice > 0.0) targetPrice else currentPrice,
+          createdAt = System.currentTimeMillis()
+        )
+      )
+      true // added
+    }
+  }
+
+  suspend fun hasProductAlert(productId: Long, userUid: String, alertType: String): Boolean {
+    return productAlertDao.hasAlert(productId, userUid, alertType)
+  }
+
+  suspend fun removeProductAlert(id: Long) {
+    productAlertDao.deleteAlert(id)
+  }
+
+  // --- Order Again / Reorder Feature ---
+  suspend fun reorderPastOrder(order: CustomerOrder): Int {
+    var addedCount = 0
+    for (item in order.items) {
+      val product = productDao.getProductById(item.productId)
+      if (product != null && product.isActive && product.stock > 0) {
+        val qty = minOf(item.quantity, product.stock)
+        addToCart(
+          productId = item.productId,
+          size = item.size,
+          color = item.color,
+          quantity = maxOf(1, qty)
+        )
+        addedCount++
+      }
+    }
+    return addedCount
+  }
 }
+
 

@@ -59,12 +59,12 @@ object DatabaseInitializer {
         sortOrder = 5
       ),
       CategoryEntity(
-        id = "gadgets",
-        name = "Smart Gadgets",
-        slug = "gadgets",
-        imageResName = "cat_gadgets_watch_1787981639819",
-        productCount = 3,
-        subcategoriesJson = listToJson(listOf("Smart Watches", "Earbuds", "Power Banks", "Lifestyle Tech")),
+        id = "accessories",
+        name = "Accessories & Footwear",
+        slug = "accessories",
+        imageResName = "hero_banner_luxury_1787981532790",
+        productCount = 4,
+        subcategoriesJson = listToJson(listOf("Peshawari Chappal", "Leather Wallets", "Shawls & Ajraks", "Belts")),
         sortOrder = 6
       ),
       CategoryEntity(
@@ -72,7 +72,7 @@ object DatabaseInitializer {
         name = "Kids' Collection",
         slug = "kids",
         imageResName = "cat_men_wear_1787981550518",
-        productCount = 2,
+        productCount = 3,
         subcategoriesJson = listToJson(listOf("Boys Kurta", "Girls Festive", "Baby Clothing")),
         sortOrder = 7
       ),
@@ -84,15 +84,6 @@ object DatabaseInitializer {
         productCount = 2,
         subcategoriesJson = listToJson(listOf("Organic Serums", "Fragrances", "Hair Care")),
         sortOrder = 8
-      ),
-      CategoryEntity(
-        id = "sports",
-        name = "Sports & Fitness",
-        slug = "sports",
-        imageResName = "cat_gadgets_watch_1787981639819",
-        productCount = 2,
-        subcategoriesJson = listToJson(listOf("Tracksuits", "Gym Wear", "Accessories")),
-        sortOrder = 9
       )
     )
     database.categoryDao().insertAll(categories)
@@ -316,86 +307,110 @@ object DatabaseInitializer {
         isNewArrival = true
       ),
       ProductEntity(
-        name = "Arshad Luxury Edition AMOLED Smart Watch",
-        slug = "arshad-luxury-edition-amoled-smart-watch",
-        description = "High-definition 1.43\" AMOLED display, Bluetooth calling with HD mic, 24/7 heart rate & SpO2 tracker, IP68 water resistance, and premium stainless steel gold magnetic strap + silicone sports strap included.",
-        shortDescription = "1.43\" AMOLED Bluetooth calling smartwatch with luxury gold stainless steel strap.",
-        categoryId = "gadgets",
-        subcategoryId = "Smart Watches",
-        brand = "Arshad Tech",
-        sku = "AC-GDT-001",
-        imagesJson = listToJson(listOf("cat_gadgets_watch_1787981639819")),
-        price = 7499.0,
-        salePrice = 5999.0,
-        costPrice = 3800.0,
-        stock = 18,
+        name = "Handcrafted Pure Leather Royal Peshawari Chappal",
+        slug = "handcrafted-pure-leather-royal-peshawari-chappal",
+        description = "Authentic handcrafted traditional Peshawari Chappal made from 100% full-grain calf leather with comfort memory padding and double tire-sole durability.",
+        shortDescription = "100% genuine full-grain leather Peshawari Chappal with tire sole.",
+        categoryId = "accessories",
+        subcategoryId = "Footwear",
+        brand = "Arshad Heritage",
+        sku = "AC-ACC-001",
+        imagesJson = listToJson(listOf("cat_men_wear_1787981550518", "hero_banner_luxury_1787981532790")),
+        price = 4499.0,
+        salePrice = 3499.0,
+        costPrice = 2200.0,
+        stock = 16,
         lowStockThreshold = 4,
-        sizesJson = listToJson(listOf("46mm")),
-        colorsJson = listToJson(listOf("Gold Stainless Steel", "Matte Black Titanium")),
-        tagsJson = listToJson(listOf("Gadget", "Smart Watch", "AMOLED")),
+        sizesJson = listToJson(listOf("7", "8", "9", "10", "11")),
+        colorsJson = listToJson(listOf("Mustard Tan", "Deep Obsidian Black", "Burgundy")),
+        tagsJson = listToJson(listOf("Peshawari Chappal", "Leather", "Footwear", "Traditional")),
         rating = 4.9f,
-        reviewCount = 67,
+        reviewCount = 42,
         isFeatured = true,
         isBestSeller = true,
         isNewArrival = true
       ),
       ProductEntity(
-        name = "Active Noise Cancelling Wireless Pro Earbuds",
-        slug = "active-noise-cancelling-wireless-pro-earbuds",
-        description = "Hybrid 40dB Active Noise Cancellation, dual microphones for crystal-clear calls, 36-hour battery backup with fast wireless charging case.",
-        shortDescription = "40dB Hybrid ANC wireless earbuds with 36hr battery backup.",
-        categoryId = "gadgets",
-        subcategoryId = "Earbuds",
-        brand = "Arshad Tech",
-        sku = "AC-GDT-002",
-        imagesJson = listToJson(listOf("cat_gadgets_watch_1787981639819")),
-        price = 4499.0,
-        salePrice = 3299.0,
-        costPrice = 1900.0,
-        stock = 25,
-        lowStockThreshold = 5,
-        sizesJson = listToJson(listOf("One Size")),
-        colorsJson = listToJson(listOf("Obsidian Black", "Gold Accented White")),
-        tagsJson = listToJson(listOf("Earbuds", "Wireless", "Audio")),
-        rating = 4.7f,
-        reviewCount = 31,
+        name = "Boys Festive Embroidered Kurta Shalwar Set",
+        slug = "boys-festive-embroidered-kurta-shalwar-set",
+        description = "Soft breathable blended cotton kurta with subtle neckline zari embroidery and matching comfortable shalwar for boys aged 4-14 years.",
+        shortDescription = "Boys festive cotton kurta shalwar set with gold neck embroidery.",
+        categoryId = "kids",
+        subcategoryId = "Boys Kurta",
+        brand = "Arshad Juniors",
+        sku = "AC-KID-001",
+        imagesJson = listToJson(listOf("cat_men_wear_1787981550518")),
+        price = 2999.0,
+        salePrice = 2499.0,
+        costPrice = 1400.0,
+        stock = 20,
+        lowStockThreshold = 4,
+        sizesJson = listToJson(listOf("4-6 Yrs", "7-9 Yrs", "10-12 Yrs", "13-14 Yrs")),
+        colorsJson = listToJson(listOf("Ivory White", "Royal Navy", "Teal")),
+        tagsJson = listToJson(listOf("Kids", "Kurta", "Eid", "Festive")),
+        rating = 4.8f,
+        reviewCount = 18,
         isFeatured = false,
         isBestSeller = true,
-        isNewArrival = false
+        isNewArrival = true
+      ),
+      ProductEntity(
+        name = "Girls Festive Jamawar Sharara & Embroidered Kurti",
+        slug = "girls-festive-jamawar-sharara-embroidered-kurti",
+        description = "Traditional 2-piece festive suit for girls with intricately woven metallic zari Jamawar sharara and embroidered net kurti with soft inner lining.",
+        shortDescription = "Girls Jamawar sharara with embroidered festive net kurti.",
+        categoryId = "kids",
+        subcategoryId = "Girls Festive",
+        brand = "Arshad Juniors",
+        sku = "AC-KID-002",
+        imagesJson = listToJson(listOf("cat_women_wear_1787981564444")),
+        price = 3799.0,
+        salePrice = 2999.0,
+        costPrice = 1800.0,
+        stock = 14,
+        lowStockThreshold = 3,
+        sizesJson = listToJson(listOf("5-7 Yrs", "8-10 Yrs", "11-13 Yrs")),
+        colorsJson = listToJson(listOf("Crimson Gold", "Pastel Peach", "Emerald Green")),
+        tagsJson = listToJson(listOf("Kids", "Girls", "Sharara", "Festive")),
+        rating = 4.9f,
+        reviewCount = 15,
+        isFeatured = true,
+        isBestSeller = false,
+        isNewArrival = true
       )
     )
     database.productDao().insertAll(products)
 
-    // 3. Seed Active Promotional Coupons
+    // 3. Seed Active Legitimate Store Coupons (Requirement 8)
     val coupons = listOf(
       CouponEntity(
-        code = "ARSHAD10",
+        code = "WELCOME10",
         discountType = "PERCENTAGE",
         discountValue = 10.0,
-        minOrderAmount = 2000.0,
+        minOrderAmount = 1500.0,
         maxDiscount = 1000.0,
         expiryDate = "31 Dec 2026",
         usageLimit = 500,
         isActive = true
       ),
       CouponEntity(
-        code = "WELCOME500",
-        discountType = "FIXED",
-        discountValue = 500.0,
-        minOrderAmount = 3000.0,
-        maxDiscount = 500.0,
+        code = "LUXURY20",
+        discountType = "PERCENTAGE",
+        discountValue = 20.0,
+        minOrderAmount = 3500.0,
+        maxDiscount = 2000.0,
         expiryDate = "31 Dec 2026",
         usageLimit = 200,
         isActive = true
       ),
       CouponEntity(
-        code = "EIDLUXURY",
-        discountType = "PERCENTAGE",
-        discountValue = 15.0,
-        minOrderAmount = 5000.0,
-        maxDiscount = 2000.0,
+        code = "FREESHIP",
+        discountType = "FIXED",
+        discountValue = 200.0,
+        minOrderAmount = 2000.0,
+        maxDiscount = 200.0,
         expiryDate = "31 Dec 2026",
-        usageLimit = 100,
+        usageLimit = 300,
         isActive = true
       )
     )
@@ -431,19 +446,34 @@ object DatabaseInitializer {
     database.bannerDao().insertAll(banners)
 
     // 5. Seed App Settings
-    database.settingsDao().saveSettings(
-      AppSettingsEntity(
-        whatsappNumber = "03413399629",
-        supportEmail = "info.arshadcollection@gmail.com",
-        currencySymbol = "Rs.",
-        defaultDeliveryFee = 200.0,
-        freeDeliveryThreshold = 3000.0,
-        isMaintenanceMode = false,
-        aboutText = "Arshad Collection is an online retail store focused on bringing customers quality products across fashion, home textiles, lifestyle, beauty, gadgets, cultural products and more.",
-        tagline = "Style • Quality • Trust",
-        ownerName = "Arshad Ahmed"
+    val currentSettings = database.settingsDao().getSettingsSync()
+    if (currentSettings == null) {
+      database.settingsDao().saveSettings(
+        AppSettingsEntity(
+          whatsappNumber = "03413399629",
+          supportEmail = "info@arshadcollection.store",
+          currencySymbol = "PKR",
+          defaultDeliveryFee = 200.0,
+          freeDeliveryThreshold = 3000.0,
+          isMaintenanceMode = false,
+          aboutText = "Arshad Collection is a premier online retail enterprise based in Mithi, Tharparkar, Sindh, Pakistan, founded by Arshad Ahmed. Built on the core values of Style • Quality • Trust, we deliver premium Men's and Women's Eastern apparel, luxury home textiles, authentic Multani cultural handicrafts, and crockery to households across Pakistan.",
+          tagline = "Style • Quality • Trust",
+          ownerName = "Arshad Ahmed",
+          storeLocation = "Mithi, Tharparkar, Sindh, Pakistan",
+          websiteUrl = "https://www.arshadcollection.store"
+        )
       )
-    )
+    } else {
+      database.settingsDao().saveSettings(
+        currentSettings.copy(
+          supportEmail = "info@arshadcollection.store",
+          currencySymbol = "PKR",
+          storeLocation = "Mithi, Tharparkar, Sindh, Pakistan",
+          websiteUrl = "https://www.arshadcollection.store",
+          aboutText = "Arshad Collection is a premier online retail enterprise based in Mithi, Tharparkar, Sindh, Pakistan, founded by Arshad Ahmed. Built on the core values of Style • Quality • Trust, we deliver premium Men's and Women's Eastern apparel, luxury home textiles, authentic Multani cultural handicrafts, and crockery to households across Pakistan."
+        )
+      )
+    }
 
     // 6. Seed Sample Initial Reviews
     val reviews = listOf(
@@ -498,14 +528,14 @@ object DatabaseInitializer {
     // 8. Seed Official Admin Account (Securely hashed with unique cryptographic salt)
     val adminSalt = "ac_admin_sec_salt_987654"
     val adminPasswordHash = com.example.util.SecurityHelper.hashPassword("Arshad@548", adminSalt)
-    val primaryAdminEmail = "info.arshadcolletion@gmail.com"
-    val altAdminEmail = "info.arshadcollection@gmail.com"
+    val officialAdminEmail = "info@arshadcollection.store"
 
-    if (!database.userDao().isEmailTaken(primaryAdminEmail)) {
+    val existingAdmin = database.userDao().getUserByUsername("arshad_admin") ?: database.userDao().getUserByEmail(officialAdminEmail)
+    if (existingAdmin == null) {
       database.userDao().insertUser(
         UserEntity(
-          uid = "ac_admin_master_001",
-          email = primaryAdminEmail,
+          uid = "ac_admin_master_official",
+          email = officialAdminEmail,
           username = "arshad_admin",
           passwordHash = adminPasswordHash,
           salt = adminSalt,
@@ -513,20 +543,265 @@ object DatabaseInitializer {
           createdAt = System.currentTimeMillis()
         )
       )
+    } else {
+      if (existingAdmin.email != officialAdminEmail) {
+        database.userDao().updateUser(existingAdmin.copy(email = officialAdminEmail))
+      }
     }
 
-    if (!database.userDao().isEmailTaken(altAdminEmail)) {
-      database.userDao().insertUser(
-        UserEntity(
-          uid = "ac_admin_master_002",
-          email = altAdminEmail,
-          username = "admin",
-          passwordHash = adminPasswordHash,
-          salt = adminSalt,
-          role = "admin",
-          createdAt = System.currentTimeMillis()
+    // 9. Seed Premier Pakistani Courier Partners
+    if (database.courierDao().getCourierCount() == 0) {
+      val couriers = listOf(
+        CourierEntity(
+          code = "TCS",
+          name = "TCS Express",
+          trackingUrlTemplate = "https://www.tcsexpress.com/track/{tracking}",
+          helpline = "021-111-123-456",
+          logoUrl = "tcs",
+          isCustom = false,
+          isActive = true
+        ),
+        CourierEntity(
+          code = "LEOPARDS",
+          name = "Leopards Courier",
+          trackingUrlTemplate = "https://leopardscourier.com/tracking/{tracking}",
+          helpline = "021-111-300-786",
+          logoUrl = "leopards",
+          isCustom = false,
+          isActive = true
+        ),
+        CourierEntity(
+          code = "PAKPOST",
+          name = "Pakistan Post (UMS / EMS)",
+          trackingUrlTemplate = "https://ep.gov.pk/",
+          helpline = "111-111-117",
+          logoUrl = "pakpost",
+          isCustom = false,
+          isActive = true
+        ),
+        CourierEntity(
+          code = "TRAX",
+          name = "Trax Logistics",
+          trackingUrlTemplate = "https://trax.pk/tracking/{tracking}",
+          helpline = "021-111-118-729",
+          logoUrl = "trax",
+          isCustom = false,
+          isActive = true
+        ),
+        CourierEntity(
+          code = "CALLCOURIER",
+          name = "Call Courier",
+          trackingUrlTemplate = "https://callcourier.com.pk/tracking/{tracking}",
+          helpline = "042-111-786-227",
+          logoUrl = "callcourier",
+          isCustom = false,
+          isActive = true
+        ),
+        CourierEntity(
+          code = "POSTEX",
+          name = "PostEx",
+          trackingUrlTemplate = "https://postex.pk/tracking/{tracking}",
+          helpline = "042-325-000-00",
+          logoUrl = "postex",
+          isCustom = false,
+          isActive = true
+        ),
+        CourierEntity(
+          code = "MNP",
+          name = "M&P Express Logistics",
+          trackingUrlTemplate = "https://mulphilog.com/tracking/{tracking}",
+          helpline = "021-111-202-020",
+          logoUrl = "mnp",
+          isCustom = false,
+          isActive = true
         )
       )
+      database.courierDao().insertAll(couriers)
+    }
+
+    // 10. Seed Initial Orders with Professional Pakistani Courier Tracking
+    if (database.orderDao().getOrderById(1L) == null) {
+      val now = System.currentTimeMillis()
+      val sampleHistory1 = """
+        [
+          {"id":"chk_1","orderId":1,"status":"CONFIRMED","location":"Karachi Central Fulfillment Center","district":"Karachi South","taluka":"Saddar","village":"","nextDestination":"Karachi Cargo Terminal","date":"30 Oct 2026","time":"10:30 AM","notes":"Order verified and packed in Arshad Collection tamper-proof gold packaging.","timestamp":${now - 86400000L * 2}},
+          {"id":"chk_2","orderId":1,"status":"SHIPPED","location":"TCS Korangi Logistics Hub","district":"Karachi Korangi","taluka":"Landhi","village":"","nextDestination":"Lahore Central Distribution Gate","date":"30 Oct 2026","time":"07:45 PM","notes":"Consignment booked under AWB #TCS-78619284. Dispatched via Express Air Cargo.","timestamp":${now - 86400000L * 2 + 36000000L}},
+          {"id":"chk_3","orderId":1,"status":"IN_TRANSIT","location":"Lahore Central Sorting Hub","district":"Lahore","taluka":"Gulberg","village":"","nextDestination":"Cantt Delivery Station","date":"31 Oct 2026","time":"08:15 AM","notes":"Parcel received at provincial distribution center. Sorted for zone delivery.","timestamp":${now - 86400000L}},
+          {"id":"chk_4","orderId":1,"status":"OUT_FOR_DELIVERY","location":"Lahore Cantt Station","district":"Lahore","taluka":"Cantt","village":"DHA Phase 5","nextDestination":"Customer Doorstep","date":"01 Nov 2026","time":"09:00 AM","notes":"Rider assigned with parcel for cash collection and doorstep handover.","timestamp":${now - 3600000L * 3}}
+        ]
+      """.trimIndent()
+
+      val sampleItems1 = """
+        [{"id":1,"productId":1,"productName":"Royal Embroidered Velvet Kurta","price":4999.0,"quantity":1,"selectedSize":"L","selectedColor":"Gold-Accented Black","imageResName":"cat_men_wear_1787981550518"}]
+      """.trimIndent()
+
+      database.orderDao().insertOrder(
+        OrderEntity(
+          id = 1L,
+          orderNumber = "AC-ORD-10024",
+          userId = "guest_user",
+          customerName = "Kamran Akram",
+          phone = "03001234567",
+          email = "kamran.akram@gmail.com",
+          shippingAddress = "House 142, Street 8, Sector C, DHA Phase 5",
+          city = "Lahore",
+          area = "DHA Phase 5",
+          postalCode = "54000",
+          deliveryInstructions = "Please call before arrival. Collect cash.",
+          itemsJson = sampleItems1,
+          subtotal = 4999.0,
+          discount = 0.0,
+          deliveryFee = 200.0,
+          total = 5199.0,
+          paymentMethod = "Cash on Delivery",
+          paymentStatus = "Pending",
+          orderStatus = "OUT_FOR_DELIVERY",
+          trackingNumber = "TCS-78619284",
+          courier = "TCS Express",
+          notes = "Urgent dispatch",
+          currentLocation = "Lahore Cantt Station",
+          nextDestination = "Customer Doorstep, DHA Phase 5",
+          locationDetails = "District Lahore, Taluka Cantt, DHA Phase 5",
+          shipmentNotes = "Rider out for delivery. COD: Rs. 5,199.",
+          estimatedDeliveryDate = "01 Nov 2026",
+          shipmentHistoryJson = sampleHistory1,
+          orderSource = "Website",
+          createdAt = now - 86400000L * 2
+        )
+      )
+
+      val sampleHistory2 = """
+        [
+          {"id":"chk_21","orderId":2,"status":"CONFIRMED","location":"Karachi Central Warehouse","district":"Karachi Central","taluka":"Nazimabad","village":"","nextDestination":"Leopards Hub Karachi","date":"28 Oct 2026","time":"11:00 AM","notes":"Fragile porcelain dining ware inspected and verified.","timestamp":${now - 86400000L * 4}},
+          {"id":"chk_22","orderId":2,"status":"SHIPPED","location":"Leopards Hub Karachi","district":"Karachi Central","taluka":"Nazimabad","village":"","nextDestination":"Rohri Transit Station","date":"28 Oct 2026","time":"05:00 PM","notes":"Consignment dispatched via Leopards Overnight Express.","timestamp":${now - 86400000L * 4 + 21600000L}},
+          {"id":"chk_23","orderId":2,"status":"IN_TRANSIT","location":"Sukkur / Rohri Hub","district":"Sukkur","taluka":"Rohri","village":"Main By-pass","nextDestination":"Larkana GPO Station","date":"29 Oct 2026","time":"04:30 AM","notes":"Transit container cleared Sindh highway toll and reached Sukkur sorting hub.","timestamp":${now - 86400000L * 3}},
+          {"id":"chk_24","orderId":2,"status":"DELIVERED","location":"Ratodero Hub Station","district":"Larkana","taluka":"Ratodero","village":"Pir Bakhsh Colony","nextDestination":"Customer Residence","date":"30 Oct 2026","time":"02:15 PM","notes":"Parcel successfully delivered to Zainab Fatima. Payment collected in full.","timestamp":${now - 86400000L * 2}}
+        ]
+      """.trimIndent()
+
+      val sampleItems2 = """
+        [{"id":2,"productId":4,"productName":"Imperial Gold Fine Ceramic Dinner Set","price":12999.0,"quantity":1,"selectedSize":"24-Piece Set","selectedColor":"Royal Ivory & Gold","imageResName":"cat_crockery_set_1787981622532"}]
+      """.trimIndent()
+
+      database.orderDao().insertOrder(
+        OrderEntity(
+          id = 2L,
+          orderNumber = "AC-ORD-10025",
+          userId = "guest_user",
+          customerName = "Zainab Fatima",
+          phone = "03219876543",
+          email = "zainab.f@gmail.com",
+          shippingAddress = "Pir Bakhsh Colony, Main Station Road",
+          city = "Larkana",
+          area = "Ratodero",
+          postalCode = "77150",
+          deliveryInstructions = "Deliver before 4 PM",
+          itemsJson = sampleItems2,
+          subtotal = 12999.0,
+          discount = 500.0,
+          deliveryFee = 0.0,
+          total = 12499.0,
+          couponCode = "WELCOME500",
+          paymentMethod = "Cash on Delivery",
+          paymentStatus = "Paid",
+          orderStatus = "DELIVERED",
+          trackingNumber = "LEO-99238411",
+          courier = "Leopards Courier",
+          notes = "Handle with care - ceramic item",
+          currentLocation = "Ratodero Hub Station",
+          nextDestination = "Delivered to Recipient",
+          locationDetails = "District Larkana, Taluka Ratodero, Village Pir Bakhsh Colony",
+          shipmentNotes = "Successfully delivered and signed by recipient.",
+          estimatedDeliveryDate = "30 Oct 2026",
+          shipmentHistoryJson = sampleHistory2,
+          orderSource = "Android App",
+          createdAt = now - 86400000L * 4
+        )
+      )
+    }
+  }
+
+  /**
+   * Purges fake, demo, and unrelated products (e.g. Wireless Pro Earbuds, Smart Watches, gadgets)
+   * and verifies genuine categories and store settings.
+   */
+  suspend fun purgeUnwantedAndVerify(database: ArshadDatabase) {
+    try {
+      database.productDao().purgeFakeAndUnrelatedProducts()
+      database.categoryDao().purgeUnwantedCategories()
+
+      val accCat = database.categoryDao().getCategoryById("accessories")
+      if (accCat == null) {
+        database.categoryDao().insertCategory(
+          CategoryEntity(
+            id = "accessories",
+            name = "Accessories & Footwear",
+            slug = "accessories",
+            imageResName = "hero_banner_luxury_1787981532790",
+            productCount = 4,
+            subcategoriesJson = listToJson(listOf("Peshawari Chappal", "Leather Wallets", "Shawls & Ajraks", "Belts")),
+            sortOrder = 6
+          )
+        )
+      }
+
+      // Ensure legitimate coupons are present
+      if (database.couponDao().getCoupon("WELCOME10") == null) {
+        database.couponDao().insertCoupon(
+          CouponEntity(
+            code = "WELCOME10",
+            discountType = "PERCENTAGE",
+            discountValue = 10.0,
+            minOrderAmount = 1500.0,
+            maxDiscount = 1000.0,
+            expiryDate = "31 Dec 2026",
+            usageLimit = 500,
+            isActive = true
+          )
+        )
+      }
+      if (database.couponDao().getCoupon("LUXURY20") == null) {
+        database.couponDao().insertCoupon(
+          CouponEntity(
+            code = "LUXURY20",
+            discountType = "PERCENTAGE",
+            discountValue = 20.0,
+            minOrderAmount = 3500.0,
+            maxDiscount = 2000.0,
+            expiryDate = "31 Dec 2026",
+            usageLimit = 200,
+            isActive = true
+          )
+        )
+      }
+      if (database.couponDao().getCoupon("FREESHIP") == null) {
+        database.couponDao().insertCoupon(
+          CouponEntity(
+            code = "FREESHIP",
+            discountType = "FIXED",
+            discountValue = 200.0,
+            minOrderAmount = 2000.0,
+            maxDiscount = 200.0,
+            expiryDate = "31 Dec 2026",
+            usageLimit = 300,
+            isActive = true
+          )
+        )
+      }
+
+      val currentSettings = database.settingsDao().getSettingsSync()
+      if (currentSettings != null) {
+        database.settingsDao().saveSettings(
+          currentSettings.copy(
+            currencySymbol = "PKR",
+            storeLocation = "Mithi, Tharparkar, Sindh, Pakistan",
+            websiteUrl = "https://www.arshadcollection.store",
+            supportEmail = "info@arshadcollection.store"
+          )
+        )
+      }
+    } catch (e: Exception) {
+      android.util.Log.w("DatabaseInitializer", "Purge verify notice: ${e.message}")
     }
   }
 }

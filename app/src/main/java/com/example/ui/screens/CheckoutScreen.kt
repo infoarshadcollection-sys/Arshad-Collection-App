@@ -158,7 +158,7 @@ fun CheckoutScreen(
               value = checkoutForm.email,
               onValueChange = { viewModel.checkoutForm.value = checkoutForm.copy(email = it) },
               label = { Text("Email Address (Optional)") },
-              placeholder = { Text("info.arshadcollection@gmail.com") },
+              placeholder = { Text("info@arshadcollection.store") },
               singleLine = true,
               modifier = Modifier.fillMaxWidth()
             )
@@ -252,6 +252,93 @@ fun CheckoutScreen(
         }
       }
 
+      // 2.5 Gift Shopping Section (Requirement 10)
+      item {
+        Card(
+          modifier = Modifier.fillMaxWidth(),
+          colors = CardDefaults.cardColors(containerColor = BlackCard),
+          border = androidx.compose.foundation.BorderStroke(1.dp, if (checkoutForm.isGift) GoldPrimary else BlackCardBorder),
+          shape = RoundedCornerShape(12.dp)
+        ) {
+          Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Icon(Icons.Outlined.CardGiftcard, contentDescription = null, tint = GoldPrimary)
+                Text("This order is a gift 🎁", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+              }
+              Switch(
+                checked = checkoutForm.isGift,
+                onCheckedChange = { viewModel.checkoutForm.value = checkoutForm.copy(isGift = it) },
+                colors = SwitchDefaults.colors(checkedThumbColor = GoldPrimary, checkedTrackColor = GoldPrimary.copy(alpha = 0.3f))
+              )
+            }
+
+            if (checkoutForm.isGift) {
+              Divider(color = BlackDivider)
+
+              OutlinedTextField(
+                value = checkoutForm.giftRecipientName,
+                onValueChange = { viewModel.checkoutForm.value = checkoutForm.copy(giftRecipientName = it) },
+                label = { Text("Recipient Name (For gift card)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+              )
+
+              OutlinedTextField(
+                value = checkoutForm.giftMessage,
+                onValueChange = { viewModel.checkoutForm.value = checkoutForm.copy(giftMessage = it) },
+                label = { Text("Personalized Gift Message") },
+                placeholder = { Text("e.g. Wishing you joy and blessings on your special day!") },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+              )
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text("Luxury Gold Gift Packaging (+Rs. 150)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                  Text("Premium Arshad Collection box with gold satin ribbon", color = TextSecondaryDark, fontSize = 11.sp)
+                }
+                Checkbox(
+                  checked = checkoutForm.luxuryGiftWrap,
+                  onCheckedChange = { viewModel.checkoutForm.value = checkoutForm.copy(luxuryGiftWrap = it) },
+                  colors = CheckboxDefaults.colors(checkedColor = GoldPrimary)
+                )
+              }
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text("Hide Prices on Packing Slip", color = Color.White, fontSize = 13.sp)
+                  Text("Ensure package arrives without retail cost displayed", color = TextMutedDark, fontSize = 11.sp)
+                }
+                Checkbox(
+                  checked = checkoutForm.hidePricesOnPackingSlip,
+                  onCheckedChange = { viewModel.checkoutForm.value = checkoutForm.copy(hidePricesOnPackingSlip = it) },
+                  colors = CheckboxDefaults.colors(checkedColor = GoldPrimary)
+                )
+              }
+            }
+          }
+        }
+      }
+
       // 3. Payment Method
       item {
         Card(
@@ -274,20 +361,36 @@ fun CheckoutScreen(
 
             Divider(color = BlackDivider)
 
-            // Cash on Delivery option
+            // 1. Cash on Delivery
             PaymentOptionRow(
               title = "Cash on Delivery (COD)",
-              subtitle = "Pay cash in PKR when courier arrives at your doorstep.",
+              subtitle = "Pay cash in PKR when courier arrives at your doorstep across Pakistan.",
               isSelected = checkoutForm.paymentMethod == "Cash on Delivery",
               onSelect = { viewModel.checkoutForm.value = checkoutForm.copy(paymentMethod = "Cash on Delivery") }
             )
 
-            // Direct Bank Transfer
+            // 2. Direct Bank Transfer
             PaymentOptionRow(
-              title = "Direct Bank Transfer / JazzCash / EasyPaisa",
-              subtitle = "Transfer directly to business account. Screenshot confirmed via WhatsApp.",
+              title = "Direct Bank Transfer (Meezan / HBL / UBL)",
+              subtitle = "Transfer to Arshad Collection business account. Account details provided on confirmation.",
               isSelected = checkoutForm.paymentMethod == "Direct Bank Transfer",
               onSelect = { viewModel.checkoutForm.value = checkoutForm.copy(paymentMethod = "Direct Bank Transfer") }
+            )
+
+            // 3. JazzCash
+            PaymentOptionRow(
+              title = "JazzCash (0341-3399629)",
+              subtitle = "Send payment to 0341-3399629 (Arshad Collection). WhatsApp screenshot for instant verification.",
+              isSelected = checkoutForm.paymentMethod == "JazzCash",
+              onSelect = { viewModel.checkoutForm.value = checkoutForm.copy(paymentMethod = "JazzCash") }
+            )
+
+            // 4. EasyPaisa
+            PaymentOptionRow(
+              title = "EasyPaisa (0341-3399629)",
+              subtitle = "Send payment to 0341-3399629 (Arshad Collection). WhatsApp screenshot for instant verification.",
+              isSelected = checkoutForm.paymentMethod == "EasyPaisa",
+              onSelect = { viewModel.checkoutForm.value = checkoutForm.copy(paymentMethod = "EasyPaisa") }
             )
           }
         }
@@ -337,7 +440,10 @@ fun CheckoutScreen(
 
             SummaryRow("Subtotal", CurrencyFormatter.format(cartSummary.subtotal))
             if (cartSummary.discount > 0) {
-              SummaryRow("Discount", "- ${CurrencyFormatter.format(cartSummary.discount)}", valueColor = GreenStock)
+              SummaryRow("Coupon Discount", "- ${CurrencyFormatter.format(cartSummary.discount)}", valueColor = GreenStock)
+            }
+            if (cartSummary.giftWrapFee > 0) {
+              SummaryRow("Luxury Gift Wrapping", "+ ${CurrencyFormatter.format(cartSummary.giftWrapFee)}", valueColor = GoldLight)
             }
             SummaryRow("Delivery Fee", if (cartSummary.deliveryFee == 0.0) "FREE" else CurrencyFormatter.format(cartSummary.deliveryFee), valueColor = if (cartSummary.deliveryFee == 0.0) GreenStock else Color.White)
 

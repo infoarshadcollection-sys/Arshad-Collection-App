@@ -54,7 +54,7 @@ fun CartScreen(
     EmptyStateView(
       icon = Icons.Outlined.ShoppingBag,
       title = "Your Shopping Cart is Empty",
-      subtitle = "Add Shalwar Kameez, bedsheets, luxury curtains, crockery, and gadgets to your cart.",
+      subtitle = "Add Shalwar Kameez, bedsheets, luxury curtains, crockery, and handcrafted accessories to your cart.",
       actionText = "Start Shopping",
       onActionClick = onExploreProducts
     )

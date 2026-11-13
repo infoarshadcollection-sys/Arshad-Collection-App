@@ -3,6 +3,7 @@ package com.example.data.supabase
 import android.util.Log
 import com.example.data.model.Category
 import com.example.data.model.CustomerOrder
+import com.example.data.model.OrderStatus
 import com.example.data.model.Product
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -13,13 +14,18 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+
+class SupabaseQuotaExceededException(message: String) : Exception(message)
 
 class SupabaseClient(private val config: SupabaseConfig) {
 
   companion object {
     private const val TAG = "SupabaseClient"
+    private const val QUOTA_BACKOFF_MS = 5 * 60_000L
   }
 
   private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -31,6 +37,23 @@ class SupabaseClient(private val config: SupabaseConfig) {
   @Volatile
   var schemaInfo: SupabaseSchemaInfo = SupabaseSchemaInfo()
     private set
+
+  @Volatile
+  private var quotaRestrictedUntilMs: Long = 0L
+
+  fun isQuotaRestricted(): Boolean = System.currentTimeMillis() < quotaRestrictedUntilMs
+
+  fun clearQuotaRestriction() {
+    quotaRestrictedUntilMs = 0L
+  }
+
+  private fun checkAndRecordQuotaRestriction(code: Int, body: String): Boolean {
+    val isQuota = code == 402 || body.contains("exceed_cached_egress_quota", ignoreCase = true)
+    if (isQuota) {
+      quotaRestrictedUntilMs = System.currentTimeMillis() + QUOTA_BACKOFF_MS
+    }
+    return isQuota
+  }
 
   /**
    * Inspects the Supabase OpenAPI documentation at /rest/v1/
@@ -52,21 +75,21 @@ class SupabaseClient(private val config: SupabaseConfig) {
         .addHeader("Accept", "application/json")
         .build()
 
-      val response = httpClient.newCall(request).execute()
-      if (!response.isSuccessful) {
-        val errBody = response.body?.string().orEmpty()
-        Log.w(TAG, "Schema inspection returned HTTP ${response.code}: $errBody")
-        // Default to standard tables if OpenAPI is restricted by RLS
-        val fallback = SupabaseSchemaInfo(
-          detectedProductsTable = "products",
-          detectedCategoriesTable = "categories",
-          isSchemaInspected = true
-        )
-        schemaInfo = fallback
-        return@withContext Result.success(fallback)
+      val jsonStr = httpClient.newCall(request).execute().use { response ->
+        if (!response.isSuccessful) {
+          val errBody = response.body?.string().orEmpty()
+          checkAndRecordQuotaRestriction(response.code, errBody)
+          Log.w(TAG, "Schema inspection returned HTTP ${response.code}; using default tables")
+          val fallback = SupabaseSchemaInfo(
+            detectedProductsTable = "products",
+            detectedCategoriesTable = "categories",
+            isSchemaInspected = true
+          )
+          schemaInfo = fallback
+          return@withContext Result.success(fallback)
+        }
+        response.body?.string().orEmpty()
       }
-
-      val jsonStr = response.body?.string().orEmpty()
       val jsonObj = JSONObject(jsonStr)
 
       var detectedProducts = "products"
@@ -111,7 +134,7 @@ class SupabaseClient(private val config: SupabaseConfig) {
       Log.d(TAG, "Inspected schema: products='$detectedProducts', categories='$detectedCategories', cols=$columns")
       Result.success(info)
     } catch (e: Exception) {
-      Log.e(TAG, "Failed to inspect database schema", e)
+      Log.w(TAG, "Schema inspection fallback used: ${e.message}")
       val fallback = SupabaseSchemaInfo(
         detectedProductsTable = "products",
         detectedCategoriesTable = "categories",
@@ -144,15 +167,19 @@ class SupabaseClient(private val config: SupabaseConfig) {
         .addHeader("Accept", "application/json")
         .build()
 
-      var response = httpClient.newCall(request).execute()
-
-      if (!response.isSuccessful) {
-        val errorBody = response.body?.string().orEmpty()
-        Log.e(TAG, "Fetch products failed: HTTP ${response.code} $errorBody")
-        return@withContext Result.failure(Exception("Supabase HTTP ${response.code}: $errorBody"))
+      val bodyStr = httpClient.newCall(request).execute().use { response ->
+        if (!response.isSuccessful) {
+          val errorBody = response.body?.string().orEmpty()
+          if (checkAndRecordQuotaRestriction(response.code, errorBody)) {
+            Log.w(TAG, "Supabase project quota temporarily restricted (HTTP ${response.code}); using cached catalog.")
+            return@withContext Result.failure(SupabaseQuotaExceededException("Supabase HTTP ${response.code}: $errorBody"))
+          }
+          Log.w(TAG, "Fetch products failed: HTTP ${response.code} $errorBody")
+          return@withContext Result.failure(Exception("Supabase HTTP ${response.code}: $errorBody"))
+        }
+        response.body?.string().orEmpty()
       }
 
-      val bodyStr = response.body?.string().orEmpty()
       val jsonArray = JSONArray(bodyStr)
       val productsList = mutableListOf<Product>()
 
@@ -168,7 +195,7 @@ class SupabaseClient(private val config: SupabaseConfig) {
       Log.d(TAG, "Successfully fetched ${productsList.size} products from Supabase ($tableName)")
       Result.success(productsList)
     } catch (e: Exception) {
-      Log.e(TAG, "Error fetching products from Supabase", e)
+      Log.w(TAG, "Error fetching products from Supabase: ${e.message}")
       Result.failure(e)
     }
   }
@@ -193,13 +220,17 @@ class SupabaseClient(private val config: SupabaseConfig) {
         .addHeader("Accept", "application/json")
         .build()
 
-      val response = httpClient.newCall(request).execute()
-      if (!response.isSuccessful) {
-        val err = response.body?.string().orEmpty()
-        return@withContext Result.failure(Exception("Supabase categories error: HTTP ${response.code} $err"))
+      val bodyStr = httpClient.newCall(request).execute().use { response ->
+        if (!response.isSuccessful) {
+          val err = response.body?.string().orEmpty()
+          if (checkAndRecordQuotaRestriction(response.code, err)) {
+            return@withContext Result.failure(SupabaseQuotaExceededException("Supabase categories HTTP ${response.code}: $err"))
+          }
+          return@withContext Result.failure(Exception("Supabase categories error: HTTP ${response.code} $err"))
+        }
+        response.body?.string().orEmpty()
       }
 
-      val bodyStr = response.body?.string().orEmpty()
       val jsonArray = JSONArray(bodyStr)
       val categoryList = mutableListOf<Category>()
 
@@ -214,7 +245,7 @@ class SupabaseClient(private val config: SupabaseConfig) {
       Log.d(TAG, "Fetched ${categoryList.size} categories from Supabase")
       Result.success(categoryList)
     } catch (e: Exception) {
-      Log.e(TAG, "Error fetching categories from Supabase", e)
+      Log.w(TAG, "Error fetching categories from Supabase: ${e.message}")
       Result.failure(e)
     }
   }
@@ -233,7 +264,7 @@ class SupabaseClient(private val config: SupabaseConfig) {
       val payload = JSONObject().apply {
         put("order_number", order.orderNumber)
         put("customer_name", order.customerName)
-        put("customer_email", order.email.ifBlank { "guest@arshadcollection.pk" })
+        put("customer_email", order.email.ifBlank { "guest@arshadcollection.store" })
         put("customer_phone", order.phone)
         put("shipping_address", order.shippingAddress)
         put("city", order.city)
@@ -241,6 +272,11 @@ class SupabaseClient(private val config: SupabaseConfig) {
         put("total", order.total)
         put("subtotal", order.subtotal)
         put("status", order.orderStatus.name.lowercase(Locale.ROOT))
+        put("order_source", order.orderSource)
+        put("payment_method", order.paymentMethod)
+        put("payment_status", order.paymentStatus)
+        put("courier", order.courier)
+        put("tracking_number", order.trackingNumber)
       }
 
       val requestBody = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
@@ -294,6 +330,199 @@ class SupabaseClient(private val config: SupabaseConfig) {
       }
     } catch (e: Exception) {
       Log.e(TAG, "Exception saving order to Supabase", e)
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Updates an existing order in Supabase by matching order_number.
+   */
+  suspend fun updateOrder(order: CustomerOrder): Result<String> = withContext(Dispatchers.IO) {
+    if (!config.isConfigured()) {
+      return@withContext Result.failure(IllegalStateException("Supabase is not configured"))
+    }
+    val url = config.getSupabaseUrl()
+    val anonKey = config.getAnonKey()
+
+    try {
+      val payload = JSONObject().apply {
+        put("customer_name", order.customerName)
+        put("customer_email", order.email.ifBlank { "guest@arshadcollection.store" })
+        put("customer_phone", order.phone)
+        put("shipping_address", order.shippingAddress)
+        put("city", order.city)
+        put("notes", order.notes.ifBlank { order.deliveryInstructions })
+        put("total", order.total)
+        put("subtotal", order.subtotal)
+        put("status", order.orderStatus.name.lowercase(Locale.ROOT))
+        put("order_source", order.orderSource)
+        put("payment_status", order.paymentStatus)
+        put("courier", order.courier)
+        put("tracking_number", order.trackingNumber)
+      }
+
+      val requestBody = payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+      val request = Request.Builder()
+        .url("$url/rest/v1/orders?order_number=eq.${order.orderNumber}")
+        .patch(requestBody)
+        .addHeader("Content-Type", "application/json")
+        .addHeader("apikey", anonKey)
+        .addHeader("Authorization", "Bearer $anonKey")
+        .build()
+
+      val response = httpClient.newCall(request).execute()
+      val bodyStr = response.body?.string().orEmpty()
+      if (response.isSuccessful) {
+        Log.d(TAG, "Order #${order.orderNumber} successfully updated in Supabase")
+        Result.success(order.orderNumber)
+      } else {
+        Log.w(TAG, "Supabase updateOrder HTTP ${response.code}: $bodyStr")
+        Result.failure(Exception("Supabase HTTP ${response.code}: $bodyStr"))
+      }
+    } catch (e: Exception) {
+      Log.e(TAG, "Exception updating order in Supabase", e)
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Fetches all live orders from Supabase (combining website & app submissions).
+   */
+  suspend fun fetchOrders(): Result<List<CustomerOrder>> = withContext(Dispatchers.IO) {
+    if (!config.isConfigured()) {
+      return@withContext Result.failure(IllegalStateException("Supabase is not configured"))
+    }
+    val url = config.getSupabaseUrl()
+    val anonKey = config.getAnonKey()
+
+    try {
+      val request = Request.Builder()
+        .url("$url/rest/v1/orders?select=*&order=created_at.desc")
+        .addHeader("apikey", anonKey)
+        .addHeader("Authorization", "Bearer $anonKey")
+        .addHeader("Accept", "application/json")
+        .build()
+
+      val response = httpClient.newCall(request).execute()
+      if (!response.isSuccessful) {
+        val err = response.body?.string().orEmpty()
+        return@withContext Result.failure(Exception("Supabase HTTP ${response.code}: $err"))
+      }
+
+      val bodyStr = response.body?.string().orEmpty()
+      val jsonArray = JSONArray(bodyStr)
+      val orderList = mutableListOf<CustomerOrder>()
+
+      for (i in 0 until jsonArray.length()) {
+        val obj = jsonArray.getJSONObject(i)
+        val orderNum = obj.optString("order_number").ifBlank {
+          obj.optString("id", "AC-ORD-${1000 + i}")
+        }
+        val statusStr = obj.optString("status", "pending")
+        val parsedStatus = when (statusStr.lowercase(Locale.ROOT)) {
+          "delivered" -> OrderStatus.DELIVERED
+          "shipped" -> OrderStatus.SHIPPED
+          "in_transit", "in transit" -> OrderStatus.IN_TRANSIT
+          "out_for_delivery", "out for delivery" -> OrderStatus.OUT_FOR_DELIVERY
+          "packed" -> OrderStatus.PACKED
+          "processing" -> OrderStatus.PROCESSING
+          "confirmed" -> OrderStatus.CONFIRMED
+          "cancelled" -> OrderStatus.CANCELLED
+          "returned" -> OrderStatus.RETURNED
+          "failed_delivery", "failed delivery" -> OrderStatus.FAILED_DELIVERY
+          else -> OrderStatus.PENDING
+        }
+
+        val rawSource = obj.optString("order_source", "")
+        val source = when {
+          rawSource.contains("web", ignoreCase = true) -> "Website"
+          rawSource.contains("app", ignoreCase = true) -> "Android App"
+          rawSource.isNotBlank() -> rawSource
+          else -> "Website"
+        }
+
+        val createdStr = obj.optString("created_at")
+        val timestamp = parseIsoTimestamp(createdStr)
+
+        val totalAmount = obj.optDouble("total", obj.optDouble("total_amount", 0.0))
+        val subtotalAmount = obj.optDouble("subtotal", totalAmount)
+
+        orderList.add(
+          CustomerOrder(
+            id = obj.optLong("id", (i + 1).toLong()),
+            orderNumber = orderNum,
+            customerName = obj.optString("customer_name").ifBlank { "Valued Customer" },
+            phone = obj.optString("customer_phone").ifBlank { obj.optString("phone", "03000000000") },
+            email = obj.optString("customer_email").ifBlank { obj.optString("email", "") },
+            shippingAddress = obj.optString("shipping_address").ifBlank { "Address provided on delivery" },
+            city = obj.optString("city").ifBlank { "Pakistan" },
+            area = obj.optString("area", ""),
+            postalCode = obj.optString("postal_code", ""),
+            deliveryInstructions = obj.optString("delivery_instructions", ""),
+            items = emptyList(),
+            subtotal = subtotalAmount,
+            discount = obj.optDouble("discount", 0.0),
+            deliveryFee = obj.optDouble("delivery_fee", 200.0),
+            total = totalAmount,
+            couponCode = obj.optString("coupon_code", ""),
+            paymentMethod = obj.optString("payment_method").ifBlank { "Cash on Delivery" },
+            paymentStatus = obj.optString("payment_status").ifBlank { "Pending" },
+            orderStatus = parsedStatus,
+            trackingNumber = obj.optString("tracking_number", ""),
+            courier = obj.optString("courier").ifBlank { "TCS Express" },
+            notes = obj.optString("notes", ""),
+            orderSource = source,
+            createdAt = timestamp
+          )
+        )
+      }
+      Result.success(orderList)
+    } catch (e: Exception) {
+      Log.e(TAG, "Error fetching orders from Supabase", e)
+      Result.failure(e)
+    }
+  }
+
+  private fun parseIsoTimestamp(isoString: String): Long {
+    if (isoString.isBlank()) return System.currentTimeMillis()
+    return try {
+      val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+      }
+      val clean = isoString.take(19)
+      format.parse(clean)?.time ?: System.currentTimeMillis()
+    } catch (_: Exception) {
+      System.currentTimeMillis()
+    }
+  }
+
+  /**
+   * Deletes an order from Supabase by order_number.
+   */
+  suspend fun deleteOrder(orderNumber: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    if (!config.isConfigured()) {
+      return@withContext Result.failure(IllegalStateException("Supabase is not configured"))
+    }
+    val url = config.getSupabaseUrl()
+    val anonKey = config.getAnonKey()
+
+    try {
+      val request = Request.Builder()
+        .url("$url/rest/v1/orders?order_number=eq.$orderNumber")
+        .delete()
+        .addHeader("apikey", anonKey)
+        .addHeader("Authorization", "Bearer $anonKey")
+        .build()
+
+      val response = httpClient.newCall(request).execute()
+      if (response.isSuccessful) {
+        Log.d(TAG, "Order #$orderNumber deleted from Supabase")
+        Result.success(true)
+      } else {
+        Result.failure(Exception("Supabase delete HTTP ${response.code}"))
+      }
+    } catch (e: Exception) {
+      Log.e(TAG, "Exception deleting order from Supabase", e)
       Result.failure(e)
     }
   }
@@ -398,6 +627,19 @@ class SupabaseClient(private val config: SupabaseConfig) {
       val subcategoryId = obj.optString("subcategory_id").ifBlank { obj.optString("subcategory") }
       val brand = obj.optString("brand").ifBlank { "Arshad Collection" }
       val sku = obj.optString("sku").ifBlank { "AC-$rawId" }
+
+      // Requirement 2: Specifically remove Wireless Pro Earbuds and unrelated tech gadgets
+      val lowerName = name.lowercase(Locale.ROOT)
+      val lowerSlug = slug.lowercase(Locale.ROOT)
+      val lowerCat = categoryId.lowercase(Locale.ROOT)
+      if (lowerSlug.contains("earbuds") ||
+        lowerName.contains("earbuds") ||
+        lowerName.contains("smart watch") ||
+        lowerCat == "gadgets" ||
+        lowerCat == "sports"
+      ) {
+        return null
+      }
 
       val price = when {
         obj.has("price") -> obj.optDouble("price", 0.0)

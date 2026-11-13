@@ -62,6 +62,9 @@ interface ProductDao {
   @Query("DELETE FROM products WHERE supabaseId = :supabaseId")
   suspend fun deleteProductBySupabaseId(supabaseId: String)
 
+  @Query("DELETE FROM products WHERE slug = 'active-noise-cancelling-wireless-pro-earbuds' OR slug = 'arshad-luxury-edition-amoled-smart-watch' OR categoryId = 'gadgets' OR categoryId = 'sports' OR name LIKE '%Earbuds%' OR name LIKE '%Smart Watch%'")
+  suspend fun purgeFakeAndUnrelatedProducts(): Int
+
   @Query("DELETE FROM products")
   suspend fun clearAllProducts()
 }
@@ -88,6 +91,9 @@ interface CategoryDao {
 
   @Query("DELETE FROM categories WHERE id = :id")
   suspend fun deleteCategoryById(id: String)
+
+  @Query("DELETE FROM categories WHERE id IN ('gadgets', 'sports')")
+  suspend fun purgeUnwantedCategories(): Int
 
   @Query("DELETE FROM categories")
   suspend fun clearAllCategories()
@@ -158,8 +164,67 @@ interface OrderDao {
   @Query("UPDATE orders SET orderStatus = :status WHERE id = :id")
   suspend fun updateOrderStatus(id: Long, status: String)
 
+  @Query("UPDATE orders SET trackingNumber = :trackingNumber, courier = :courier WHERE id = :id")
+  suspend fun updateTracking(id: Long, trackingNumber: String, courier: String)
+
+  @Query("UPDATE orders SET orderStatus = :status, trackingNumber = :trackingNumber, courier = :courier WHERE id = :id")
+  suspend fun updateOrderStatusAndTracking(id: Long, status: String, trackingNumber: String, courier: String)
+
+  @Query("UPDATE orders SET orderStatus = :status, trackingNumber = :trackingNumber, courier = :courier, currentLocation = :currentLocation, nextDestination = :nextDestination, locationDetails = :locationDetails, shipmentNotes = :shipmentNotes, estimatedDeliveryDate = :estimatedDeliveryDate, shipmentHistoryJson = :shipmentHistoryJson WHERE id = :id")
+  suspend fun updateOrderShipmentDetails(
+    id: Long,
+    status: String,
+    trackingNumber: String,
+    courier: String,
+    currentLocation: String,
+    nextDestination: String,
+    locationDetails: String,
+    shipmentNotes: String,
+    estimatedDeliveryDate: String,
+    shipmentHistoryJson: String
+  )
+
+  @Query("SELECT * FROM orders WHERE (orderNumber = :orderNumber OR orderNumber = 'AC-ORD-' || :orderNumber OR trackingNumber = :orderNumber) AND phone LIKE '%' || :phoneSuffix LIMIT 1")
+  suspend fun findOrderByNumberAndPhone(orderNumber: String, phoneSuffix: String): OrderEntity?
+
   @Query("SELECT COUNT(*) FROM orders")
   fun getOrderCount(): Flow<Int>
+
+  @Query("DELETE FROM orders WHERE id = :id")
+  suspend fun deleteOrder(id: Long)
+
+  @Query("DELETE FROM orders WHERE id IN (:ids)")
+  suspend fun deleteOrders(ids: List<Long>)
+}
+
+@Dao
+interface CourierDao {
+  @Query("SELECT * FROM couriers WHERE isActive = 1 ORDER BY id ASC")
+  fun getAllActiveCouriers(): Flow<List<CourierEntity>>
+
+  @Query("SELECT * FROM couriers ORDER BY id ASC")
+  fun getAllCouriersAdmin(): Flow<List<CourierEntity>>
+
+  @Query("SELECT * FROM couriers WHERE id = :id")
+  suspend fun getCourierById(id: Long): CourierEntity?
+
+  @Query("SELECT * FROM couriers WHERE code = :code LIMIT 1")
+  suspend fun getCourierByCode(code: String): CourierEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertCourier(courier: CourierEntity): Long
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(couriers: List<CourierEntity>)
+
+  @Update
+  suspend fun updateCourier(courier: CourierEntity)
+
+  @Query("DELETE FROM couriers WHERE id = :id")
+  suspend fun deleteCourier(id: Long)
+
+  @Query("SELECT COUNT(*) FROM couriers")
+  suspend fun getCourierCount(): Int
 }
 
 @Dao
@@ -236,6 +301,12 @@ interface NotificationDao {
   @Query("UPDATE notifications SET isRead = 1 WHERE id = :id")
   suspend fun markAsRead(id: Long)
 
+  @Query("SELECT COUNT(*) FROM notifications WHERE title = :title AND message = :message AND timestamp > :recentThreshold")
+  suspend fun countRecentDuplicates(title: String, message: String, recentThreshold: Long): Int
+
+  @Query("DELETE FROM notifications WHERE id = :id")
+  suspend fun deleteNotificationById(id: Long)
+
   @Query("DELETE FROM notifications")
   suspend fun clearAll()
 }
@@ -281,7 +352,118 @@ interface UserDao {
   @Query("UPDATE users SET passwordHash = :passwordHash, salt = :salt WHERE id = :userId")
   suspend fun updatePassword(userId: Long, passwordHash: String, salt: String)
 
+  @Query("DELETE FROM users WHERE id = :userId")
+  suspend fun deleteUserById(userId: Long)
+
+  @Query("DELETE FROM users WHERE uid = :uid")
+  suspend fun deleteUserByUid(uid: String)
+
   @Query("SELECT COUNT(*) FROM users")
   suspend fun getUserCount(): Int
 }
+
+@Dao
+interface ReturnExchangeDao {
+  @Query("SELECT * FROM return_exchange_requests ORDER BY createdAt DESC")
+  fun getAllRequests(): Flow<List<ReturnExchangeEntity>>
+
+  @Query("SELECT * FROM return_exchange_requests WHERE LOWER(TRIM(customerEmail)) = LOWER(TRIM(:email)) ORDER BY createdAt DESC")
+  fun getRequestsByEmail(email: String): Flow<List<ReturnExchangeEntity>>
+
+  @Query("SELECT * FROM return_exchange_requests WHERE orderNumber = :orderNumber ORDER BY createdAt DESC")
+  fun getRequestsByOrderNumber(orderNumber: String): Flow<List<ReturnExchangeEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertRequest(request: ReturnExchangeEntity): Long
+
+  @Update
+  suspend fun updateRequest(request: ReturnExchangeEntity)
+
+  @Query("UPDATE return_exchange_requests SET status = :status, adminNotes = :adminNotes WHERE id = :id")
+  suspend fun updateStatus(id: Long, status: String, adminNotes: String)
+
+  @Query("DELETE FROM return_exchange_requests WHERE id = :id")
+  suspend fun deleteRequest(id: Long)
+}
+
+@Dao
+interface AccountDeletionDao {
+  @Query("SELECT * FROM account_deletion_requests ORDER BY createdAt DESC")
+  fun getAllRequests(): Flow<List<AccountDeletionEntity>>
+
+  @Query("SELECT * FROM account_deletion_requests WHERE LOWER(TRIM(userEmail)) = LOWER(TRIM(:email)) ORDER BY createdAt DESC LIMIT 1")
+  fun getRequestByEmail(email: String): Flow<AccountDeletionEntity?>
+
+  @Query("SELECT * FROM account_deletion_requests WHERE userId = :userId ORDER BY createdAt DESC LIMIT 1")
+  fun getRequestByUserId(userId: String): Flow<AccountDeletionEntity?>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertRequest(request: AccountDeletionEntity): Long
+
+  @Update
+  suspend fun updateRequest(request: AccountDeletionEntity)
+
+  @Query("UPDATE account_deletion_requests SET status = :status, adminNotes = :adminNotes, reviewedAt = :reviewedAt WHERE id = :id")
+  suspend fun updateStatus(id: Long, status: String, adminNotes: String, reviewedAt: Long = System.currentTimeMillis())
+
+  @Query("DELETE FROM account_deletion_requests WHERE id = :id")
+  suspend fun deleteRequest(id: Long)
+}
+
+@Dao
+interface PasswordResetDao {
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertResetToken(entity: PasswordResetEntity): Long
+
+  @Query("SELECT * FROM password_resets WHERE LOWER(TRIM(email)) = LOWER(TRIM(:email)) AND otpCode = :otpCode AND isUsed = 0 AND expiresAt > :currentTime ORDER BY createdAt DESC LIMIT 1")
+  suspend fun findValidOtp(email: String, otpCode: String, currentTime: Long = System.currentTimeMillis()): PasswordResetEntity?
+
+  @Query("SELECT * FROM password_resets WHERE token = :token AND isUsed = 0 AND expiresAt > :currentTime LIMIT 1")
+  suspend fun findValidToken(token: String, currentTime: Long = System.currentTimeMillis()): PasswordResetEntity?
+
+  @Query("UPDATE password_resets SET isUsed = 1 WHERE id = :id")
+  suspend fun markTokenUsed(id: Long)
+
+  @Query("UPDATE password_resets SET isUsed = 1 WHERE LOWER(TRIM(email)) = LOWER(TRIM(:email))")
+  suspend fun invalidateExistingTokens(email: String)
+}
+
+@Dao
+interface SavedAddressDao {
+  @Query("SELECT * FROM saved_addresses WHERE userUid = :userUid ORDER BY updatedAt DESC LIMIT 1")
+  fun getAddressForUser(userUid: String): Flow<SavedAddressEntity?>
+
+  @Query("SELECT * FROM saved_addresses WHERE userUid = :userUid ORDER BY updatedAt DESC LIMIT 1")
+  suspend fun getAddressForUserSync(userUid: String): SavedAddressEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun saveAddress(address: SavedAddressEntity): Long
+
+  @Query("DELETE FROM saved_addresses WHERE userUid = :userUid")
+  suspend fun deleteAddress(userUid: String)
+}
+
+@Dao
+interface ProductAlertDao {
+  @Query("SELECT * FROM product_alerts WHERE userUid = :userUid ORDER BY createdAt DESC")
+  fun getAlertsForUser(userUid: String): Flow<List<ProductAlertEntity>>
+
+  @Query("SELECT * FROM product_alerts ORDER BY createdAt DESC")
+  fun getAllAlerts(): Flow<List<ProductAlertEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAlert(alert: ProductAlertEntity): Long
+
+  @Query("DELETE FROM product_alerts WHERE id = :id")
+  suspend fun deleteAlert(id: Long)
+
+  @Query("DELETE FROM product_alerts WHERE productId = :productId AND userUid = :userUid AND alertType = :alertType")
+  suspend fun deleteAlertByType(productId: Long, userUid: String, alertType: String)
+
+  @Query("SELECT EXISTS(SELECT 1 FROM product_alerts WHERE productId = :productId AND userUid = :userUid AND alertType = :alertType)")
+  suspend fun hasAlert(productId: Long, userUid: String, alertType: String): Boolean
+}
+
+
+
 

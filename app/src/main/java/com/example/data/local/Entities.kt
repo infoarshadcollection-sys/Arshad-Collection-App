@@ -85,8 +85,28 @@ data class OrderEntity(
   val paymentStatus: String = "Pending",
   val orderStatus: String = "PENDING",
   val trackingNumber: String = "",
+  val courier: String = "TCS Express",
   val notes: String = "",
+  val currentLocation: String = "",
+  val nextDestination: String = "",
+  val locationDetails: String = "",
+  val shipmentNotes: String = "",
+  val estimatedDeliveryDate: String = "",
+  val shipmentHistoryJson: String = "[]",
+  val orderSource: String = "Android App",
   val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "couriers")
+data class CourierEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val code: String,
+  val name: String,
+  val trackingUrlTemplate: String = "",
+  val logoUrl: String = "",
+  val helpline: String = "",
+  val isCustom: Boolean = false,
+  val isActive: Boolean = true
 )
 
 @Entity(tableName = "reviews")
@@ -130,6 +150,9 @@ data class NotificationEntity(
   val title: String,
   val message: String,
   val type: String = "PROMO",
+  val imageUrl: String = "",
+  val actionLink: String = "",
+  val deliveryStatus: String = "DELIVERED",
   val timestamp: Long = System.currentTimeMillis(),
   val isRead: Boolean = false
 )
@@ -138,14 +161,16 @@ data class NotificationEntity(
 data class AppSettingsEntity(
   @PrimaryKey val id: Int = 1,
   val whatsappNumber: String = "03413399629",
-  val supportEmail: String = "info.arshadcollection@gmail.com",
-  val currencySymbol: String = "Rs.",
+  val supportEmail: String = "info@arshadcollection.store",
+  val currencySymbol: String = "PKR",
   val defaultDeliveryFee: Double = 200.0,
   val freeDeliveryThreshold: Double = 3000.0,
   val isMaintenanceMode: Boolean = false,
-  val aboutText: String = "Arshad Collection is an online retail store focused on bringing customers quality products across fashion, home textiles, lifestyle, beauty, gadgets, cultural products and more.",
+  val aboutText: String = "Arshad Collection is a premier online retail enterprise based in Mithi, Tharparkar, Sindh, Pakistan, founded by Arshad Ahmed. Built on the core values of Style • Quality • Trust, we deliver premium Men's and Women's Eastern apparel, luxury home textiles, authentic Multani cultural handicrafts, and crockery to households across Pakistan.",
   val tagline: String = "Style • Quality • Trust",
-  val ownerName: String = "Arshad Ahmed"
+  val ownerName: String = "Arshad Ahmed",
+  val storeLocation: String = "Mithi, Tharparkar, Sindh, Pakistan",
+  val websiteUrl: String = "https://www.arshadcollection.store"
 )
 
 @Entity(
@@ -165,4 +190,74 @@ data class UserEntity(
   val role: String = "CUSTOMER",
   val createdAt: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "return_exchange_requests")
+data class ReturnExchangeEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val orderNumber: String,
+  val customerName: String,
+  val customerPhone: String,
+  val customerEmail: String,
+  val requestType: String = "EXCHANGE", // RETURN or EXCHANGE
+  val reason: String,
+  val details: String = "",
+  val status: String = "PENDING", // PENDING, APPROVED, REJECTED, COMPLETED
+  val adminNotes: String = "",
+  val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "account_deletion_requests")
+data class AccountDeletionEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val userId: String,
+  val userEmail: String,
+  val username: String,
+  val reason: String = "",
+  val status: String = "PENDING_REVIEW", // PENDING_REVIEW, APPROVED, COMPLETED, REJECTED
+  val adminNotes: String = "",
+  val createdAt: Long = System.currentTimeMillis(),
+  val reviewedAt: Long? = null
+)
+
+@Entity(tableName = "password_resets")
+data class PasswordResetEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val email: String,
+  val otpCode: String,
+  val token: String,
+  val expiresAt: Long,
+  val isUsed: Boolean = false,
+  val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "saved_addresses")
+data class SavedAddressEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val userUid: String,
+  val fullName: String,
+  val phone: String,
+  val email: String,
+  val address: String,
+  val city: String = "Karachi",
+  val area: String = "",
+  val postalCode: String = "",
+  val isDefault: Boolean = true,
+  val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "product_alerts")
+data class ProductAlertEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val productId: Long,
+  val productName: String,
+  val userUid: String = "guest_user",
+  val alertType: String = "PRICE_DROP", // "PRICE_DROP" or "BACK_IN_STOCK"
+  val targetPrice: Double = 0.0,
+  val currentPrice: Double = 0.0,
+  val createdAt: Long = System.currentTimeMillis(),
+  val isActive: Boolean = true
+)
+
+
+
 

@@ -34,6 +34,10 @@ import com.example.ui.components.ArshadBrandLogo
 import com.example.ui.components.ArshadTopBar
 import com.example.ui.components.ProductImageView
 import com.example.ui.theme.*
+import android.widget.Toast
+import com.example.ui.components.DeliveryCheckerWidget
+import com.example.ui.components.ProductCard
+import com.example.util.localizedString
 import com.example.ui.viewmodel.ShopViewModel
 import com.example.util.CurrencyFormatter
 import com.example.util.WhatsAppHelper
@@ -53,6 +57,10 @@ fun ProductDetailScreen(
   val reviews by viewModel.productReviews.collectAsState()
   val wishlistItems by viewModel.wishlistItems.collectAsState()
   val cartItems by viewModel.cartItems.collectAsState()
+  val allProducts by viewModel.allProducts.collectAsState()
+  val recentlyViewed by viewModel.recentlyViewed.collectAsState()
+  val compareProducts by viewModel.compareProducts.collectAsState()
+  val userAlerts by viewModel.userAlerts.collectAsState()
 
   val context = LocalContext.current
 
@@ -70,6 +78,23 @@ fun ProductDetailScreen(
 
   val isWishlisted = remember(wishlistItems, product) {
     wishlistItems.any { it.product.id == product.id }
+  }
+  val isCompared = remember(compareProducts, product) {
+    compareProducts.any { it.id == product.id }
+  }
+  val hasPriceAlert = remember(userAlerts, product) {
+    userAlerts.any { it.productId == product.id && it.alertType == "PRICE_DROP" }
+  }
+  val hasStockAlert = remember(userAlerts, product) {
+    userAlerts.any { it.productId == product.id && it.alertType == "BACK_IN_STOCK" }
+  }
+  val wishlistedIds = remember(wishlistItems) { wishlistItems.map { it.product.id }.toSet() }
+
+  val recommendedProducts = remember(allProducts, product) {
+    allProducts.filter { it.categoryId == product.categoryId && it.id != product.id }.take(6)
+  }
+  val otherRecentlyViewed = remember(recentlyViewed, product) {
+    recentlyViewed.filter { it.id != product.id }.take(6)
   }
 
   var activeImageIndex by remember { mutableStateOf(0) }
@@ -429,6 +454,122 @@ fun ProductDetailScreen(
         }
       }
 
+      // 4.5 Interactive Action Bar: Compare & Alerts (Price Drop & Back-in-Stock)
+      item {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          // Compare Toggle
+          OutlinedButton(
+            onClick = {
+              val added = viewModel.toggleCompareProduct(product)
+              Toast.makeText(
+                context,
+                if (added) "Added to Compare (${viewModel.compareProducts.value.size}/4)" else "Removed from comparison",
+                Toast.LENGTH_SHORT
+              ).show()
+            },
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+              contentColor = if (isCompared) GoldLight else Color.White
+            ),
+            border = androidx.compose.foundation.BorderStroke(
+              1.dp,
+              if (isCompared) GoldPrimary else BlackCardBorder
+            ),
+            modifier = Modifier.weight(1f).height(38.dp)
+          ) {
+            Icon(
+              imageVector = if (isCompared) Icons.Filled.Compare else Icons.Outlined.Compare,
+              contentDescription = null,
+              tint = if (isCompared) GoldPrimary else Color.White,
+              modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+              if (isCompared) "In Compare" else "Compare",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold
+            )
+          }
+
+          // Price Drop Alert
+          OutlinedButton(
+            onClick = {
+              viewModel.toggleAlert(product, "PRICE_DROP") { added ->
+                Toast.makeText(
+                  context,
+                  if (added) "Price drop alert set for ${product.name}!" else "Price alert removed.",
+                  Toast.LENGTH_SHORT
+                ).show()
+              }
+            },
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+              contentColor = if (hasPriceAlert) GoldLight else Color.White
+            ),
+            border = androidx.compose.foundation.BorderStroke(
+              1.dp,
+              if (hasPriceAlert) GoldPrimary else BlackCardBorder
+            ),
+            modifier = Modifier.weight(1f).height(38.dp)
+          ) {
+            Icon(
+              imageVector = if (hasPriceAlert) Icons.Filled.NotificationsActive else Icons.Outlined.Notifications,
+              contentDescription = null,
+              tint = if (hasPriceAlert) GoldPrimary else Color.White,
+              modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+              if (hasPriceAlert) "Alert Set" else "Price Alert",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.SemiBold
+            )
+          }
+
+          // Back in Stock Alert (if low stock or out of stock)
+          if (product.stock <= 5) {
+            OutlinedButton(
+              onClick = {
+                viewModel.toggleAlert(product, "BACK_IN_STOCK") { added ->
+                  Toast.makeText(
+                    context,
+                    if (added) "Back-in-stock alert set! We will notify you." else "Restock alert removed.",
+                    Toast.LENGTH_SHORT
+                  ).show()
+                }
+              },
+              shape = RoundedCornerShape(8.dp),
+              colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = if (hasStockAlert) GreenStock else Color.White
+              ),
+              border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                if (hasStockAlert) GreenStock else BlackCardBorder
+              ),
+              modifier = Modifier.weight(1f).height(38.dp)
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Inventory2,
+                contentDescription = null,
+                tint = if (hasStockAlert) GreenStock else Color.White,
+                modifier = Modifier.size(16.dp)
+              )
+              Spacer(modifier = Modifier.width(4.dp))
+              Text(
+                if (hasStockAlert) "Restock On" else "Restock Alert",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+              )
+            }
+          }
+        }
+      }
+
       // 5. Size Selection
       if (product.sizes.isNotEmpty()) {
         item {
@@ -585,36 +726,12 @@ fun ProductDetailScreen(
         }
       }
 
-      // 9. Delivery & Return Policy in Pakistan Card
+      // 9. Delivery Availability Checker in Pakistan Card
       item {
-        Card(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-          colors = CardDefaults.cardColors(containerColor = BlackCard),
-          border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
-          shape = RoundedCornerShape(12.dp)
-        ) {
-          Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-              Icon(imageVector = Icons.Outlined.LocalShipping, contentDescription = null, tint = GoldPrimary)
-              Text("Delivery & Returns Across Pakistan", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-            }
-
-            Divider(color = BlackDivider)
-
-            Text("• Cash on Delivery (COD) available nationwide", color = TextSecondaryDark, fontSize = 13.sp)
-            Text("• Delivery within 2 to 4 business days via TCS / Leopard", color = TextSecondaryDark, fontSize = 13.sp)
-            Text("• Free Delivery on orders above Rs. 3,000", color = GoldLight, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text("• 7-day hassle-free exchange & return policy", color = TextSecondaryDark, fontSize = 13.sp)
-          }
-        }
+        DeliveryCheckerWidget(
+          currentOrderAmount = product.currentPrice,
+          modifier = Modifier.padding(horizontal = 16.dp)
+        )
       }
 
       // 10. Customer Reviews Section
@@ -690,6 +807,78 @@ fun ProductDetailScreen(
 
                   Text(rev.reviewText, color = TextSecondaryDark, fontSize = 13.sp, lineHeight = 18.sp)
                 }
+              }
+            }
+          }
+        }
+      }
+
+      // 11. Personalized Recommendations Carousel
+      if (recommendedProducts.isNotEmpty()) {
+        item {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(top = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Text(
+              text = "You May Also Like",
+              color = Color.White,
+              fontWeight = FontWeight.Bold,
+              style = MaterialTheme.typography.titleMedium,
+              modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            LazyRow(
+              contentPadding = PaddingValues(horizontal = 16.dp),
+              horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+              items(recommendedProducts) { recProduct ->
+                ProductCard(
+                  product = recProduct,
+                  isWishlisted = wishlistedIds.contains(recProduct.id),
+                  onProductClick = { viewModel.selectProduct(recProduct) },
+                  onWishlistToggle = { viewModel.toggleWishlist(recProduct.id) },
+                  onAddToCart = { viewModel.addToCart(recProduct) },
+                  modifier = Modifier.width(170.dp)
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // 12. Recently Viewed Products Carousel
+      if (otherRecentlyViewed.isNotEmpty()) {
+        item {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(top = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Text(
+              text = "Recently Viewed",
+              color = Color.White,
+              fontWeight = FontWeight.Bold,
+              style = MaterialTheme.typography.titleMedium,
+              modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            LazyRow(
+              contentPadding = PaddingValues(horizontal = 16.dp),
+              horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+              items(otherRecentlyViewed) { recentProduct ->
+                ProductCard(
+                  product = recentProduct,
+                  isWishlisted = wishlistedIds.contains(recentProduct.id),
+                  onProductClick = { viewModel.selectProduct(recentProduct) },
+                  onWishlistToggle = { viewModel.toggleWishlist(recentProduct.id) },
+                  onAddToCart = { viewModel.addToCart(recentProduct) },
+                  modifier = Modifier.width(170.dp)
+                )
               }
             }
           }

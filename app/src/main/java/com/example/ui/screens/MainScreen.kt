@@ -20,8 +20,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.components.AdMobBanner
 import com.example.ui.components.ArshadTopBar
+import com.example.ui.components.ProductComparisonDialog
+import com.example.util.localizedString
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ShopViewModel
 
@@ -49,7 +54,12 @@ fun MainScreen(
 
   val totalCartCount = remember(cartItems) { cartItems.sumOf { it.quantity } }
   val wishlistCount = remember(wishlistItems) { wishlistItems.size }
+  val compareProducts by viewModel.compareProducts.collectAsState()
+  val isCompareModalOpen by viewModel.isCompareModalOpen.collectAsState()
+  val appLanguage by viewModel.appLanguage.collectAsState()
+  val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
+  var loginPrefilledEmail by remember { mutableStateOf("") }
 
   LaunchedEffect(authSuccessMessage) {
     authSuccessMessage?.let { msg ->
@@ -64,11 +74,14 @@ fun MainScreen(
       "product_detail", "checkout", "admin_portal", "order_confirmation" -> {
         viewModel.currentScreen.value = "main"
       }
-      "order_detail" -> {
+      "orders" -> {
         viewModel.currentScreen.value = "main"
         viewModel.selectedTab.value = 4 // Account tab
       }
-      "register" -> {
+      "order_detail" -> {
+        viewModel.currentScreen.value = "orders"
+      }
+      "register", "forgot_password" -> {
         viewModel.currentScreen.value = "login"
       }
       "login" -> {
@@ -85,8 +98,10 @@ fun MainScreen(
       "splash" -> {
         SplashScreen(
           onSplashFinished = {
-            if (viewModel.isOnboardingCompleted.value) {
-              viewModel.currentScreen.value = if (isUserLoggedIn) "main" else "login"
+            if (isUserLoggedIn) {
+              viewModel.currentScreen.value = "main"
+            } else if (viewModel.isOnboardingCompleted.value) {
+              viewModel.currentScreen.value = "main"
             } else {
               viewModel.currentScreen.value = "onboarding"
             }
@@ -97,7 +112,7 @@ fun MainScreen(
       "onboarding" -> {
         OnboardingScreen(
           onFinishOnboarding = {
-            viewModel.isOnboardingCompleted.value = true
+            viewModel.setOnboardingCompleted()
             viewModel.currentScreen.value = if (isUserLoggedIn) "main" else "login"
           }
         )
@@ -114,7 +129,8 @@ fun MainScreen(
         onContinueAsGuest = {
           viewModel.currentScreen.value = "main"
           viewModel.selectedTab.value = 0
-        }
+        },
+        prefilledEmail = loginPrefilledEmail
       )
     }
 
@@ -129,6 +145,16 @@ fun MainScreen(
         onContinueAsGuest = {
           viewModel.currentScreen.value = "main"
           viewModel.selectedTab.value = 0
+        }
+      )
+    }
+
+    "forgot_password" -> {
+      ForgotPasswordScreen(
+        viewModel = viewModel,
+        onNavigateToLogin = { prefilledEmail ->
+          loginPrefilledEmail = prefilledEmail
+          viewModel.currentScreen.value = "login"
         }
       )
     }
@@ -172,8 +198,21 @@ fun MainScreen(
       OrderDetailScreen(
         viewModel = viewModel,
         onBackClick = {
+          viewModel.currentScreen.value = "orders"
+        }
+      )
+    }
+
+    "orders" -> {
+      OrdersScreen(
+        viewModel = viewModel,
+        onOrderClick = { ord ->
+          viewModel.selectedOrder.value = ord
+          viewModel.currentScreen.value = "order_detail"
+        },
+        onExploreProducts = {
           viewModel.currentScreen.value = "main"
-          viewModel.selectedTab.value = 4
+          viewModel.selectedTab.value = 0
         }
       )
     }
@@ -194,11 +233,11 @@ fun MainScreen(
 
     "main" -> {
       val navItems = listOf(
-        NavItem("Home", Icons.Filled.Home, Icons.Outlined.Home),
-        NavItem("Categories", Icons.Filled.Category, Icons.Outlined.Category),
-        NavItem("Search", Icons.Filled.Search, Icons.Outlined.Search),
-        NavItem("Cart", Icons.Filled.ShoppingBag, Icons.Outlined.ShoppingBag, badgeCount = totalCartCount),
-        NavItem("Account", Icons.Filled.Person, Icons.Outlined.Person)
+        NavItem(localizedString("nav_home"), Icons.Filled.Home, Icons.Outlined.Home),
+        NavItem(localizedString("nav_categories"), Icons.Filled.Category, Icons.Outlined.Category),
+        NavItem(localizedString("nav_search"), Icons.Filled.Search, Icons.Outlined.Search),
+        NavItem(localizedString("nav_cart"), Icons.Filled.ShoppingBag, Icons.Outlined.ShoppingBag, badgeCount = totalCartCount),
+        NavItem(localizedString("nav_account"), Icons.Filled.Person, Icons.Outlined.Person)
       )
 
       Scaffold(
@@ -235,60 +274,71 @@ fun MainScreen(
           )
         },
         bottomBar = {
-          NavigationBar(
-            containerColor = BlackSurface,
-            tonalElevation = 8.dp,
-            modifier = Modifier.fillMaxWidth()
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .background(BlackSurface)
           ) {
-            navItems.forEachIndexed { index, item ->
-              val isSelected = selectedTab == index
+            AdMobBanner(
+              adUnitId = "ca-app-pub-2503424820673070/9507910575",
+              modifier = Modifier.fillMaxWidth()
+            )
+            HorizontalDivider(color = BlackCardBorder, thickness = 0.5.dp)
+            NavigationBar(
+              containerColor = BlackSurface,
+              tonalElevation = 8.dp,
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              navItems.forEachIndexed { index, item ->
+                val isSelected = selectedTab == index
 
-              NavigationBarItem(
-                selected = isSelected,
-                onClick = { viewModel.selectedTab.value = index },
-                icon = {
-                  BadgedBox(
-                    badge = {
-                      if (item.badgeCount > 0) {
-                        Badge(
-                          containerColor = GoldPrimary,
-                          contentColor = BlackMain
-                        ) {
-                          Text("${item.badgeCount}", fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                NavigationBarItem(
+                  selected = isSelected,
+                  onClick = { viewModel.selectedTab.value = index },
+                  icon = {
+                    BadgedBox(
+                      badge = {
+                        if (item.badgeCount > 0) {
+                          Badge(
+                            containerColor = GoldPrimary,
+                            contentColor = BlackMain
+                          ) {
+                            Text("${item.badgeCount}", fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                          }
                         }
                       }
+                    ) {
+                      Icon(
+                        imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                        contentDescription = item.title,
+                        tint = if (isSelected) GoldPrimary else TextSecondaryDark,
+                        modifier = Modifier.size(22.dp)
+                      )
                     }
-                  ) {
-                    Icon(
-                      imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                      contentDescription = item.title,
-                      tint = if (isSelected) GoldPrimary else TextSecondaryDark,
-                      modifier = Modifier.size(22.dp)
+                  },
+                  alwaysShowLabel = true,
+                  label = {
+                    Text(
+                      text = item.title,
+                      fontSize = 9.sp,
+                      fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                      color = if (isSelected) GoldPrimary else TextSecondaryDark,
+                      maxLines = 1,
+                      softWrap = false,
+                      letterSpacing = (-0.5).sp,
+                      textAlign = TextAlign.Center,
+                      overflow = TextOverflow.Ellipsis
                     )
-                  }
-                },
-                alwaysShowLabel = true,
-                label = {
-                  Text(
-                    text = item.title,
-                    fontSize = 9.sp,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (isSelected) GoldPrimary else TextSecondaryDark,
-                    maxLines = 1,
-                    softWrap = false,
-                    letterSpacing = (-0.5).sp,
-                    textAlign = TextAlign.Center,
-                    overflow = TextOverflow.Ellipsis
+                  },
+                  colors = NavigationBarItemDefaults.colors(
+                    indicatorColor = GoldPrimary.copy(alpha = 0.15f),
+                    selectedIconColor = GoldPrimary,
+                    unselectedIconColor = TextSecondaryDark,
+                    selectedTextColor = GoldPrimary,
+                    unselectedTextColor = TextSecondaryDark
                   )
-                },
-                colors = NavigationBarItemDefaults.colors(
-                  indicatorColor = GoldPrimary.copy(alpha = 0.15f),
-                  selectedIconColor = GoldPrimary,
-                  unselectedIconColor = TextSecondaryDark,
-                  selectedTextColor = GoldPrimary,
-                  unselectedTextColor = TextSecondaryDark
                 )
-              )
+              }
             }
           }
         }
@@ -333,7 +383,7 @@ fun MainScreen(
             4 -> AccountScreen(
               viewModel = viewModel,
               onNavigateToOrders = {
-                // Open order history or stay in orders section
+                viewModel.currentScreen.value = "orders"
               },
               onNavigateToWishlist = {
                 viewModel.selectedTab.value = 2 // Search/Wishlist explore
@@ -342,6 +392,28 @@ fun MainScreen(
                 viewModel.currentScreen.value = "admin_portal"
               }
             )
+          }
+
+          // Floating Comparison Badge (Shown when 1 or more products are added to compare)
+          if (compareProducts.isNotEmpty()) {
+            Surface(
+              onClick = { viewModel.isCompareModalOpen.value = true },
+              shape = RoundedCornerShape(20.dp),
+              color = GoldPrimary,
+              shadowElevation = 6.dp,
+              modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 16.dp, bottom = 16.dp)
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                Icon(Icons.Outlined.Compare, contentDescription = null, tint = BlackMain, modifier = Modifier.size(18.dp))
+                Text("Compare (${compareProducts.size})", color = BlackMain, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+              }
+            }
           }
 
           // Floating AI Assistant Button (Hidden on Cart tab to ensure it never covers the shopping cart or checkout)
@@ -373,6 +445,24 @@ fun MainScreen(
       onDismiss = { viewModel.closeAiAssistant() },
       onProductClick = { product ->
         viewModel.selectProduct(product)
+      }
+    )
+  }
+
+  // Product Comparison Dialog Overlay (Requirement 6)
+  if (isCompareModalOpen) {
+    ProductComparisonDialog(
+      products = compareProducts,
+      onDismiss = { viewModel.isCompareModalOpen.value = false },
+      onAddToCart = { product ->
+        viewModel.addToCart(product)
+        Toast.makeText(context, "${product.name} added to cart!", Toast.LENGTH_SHORT).show()
+      },
+      onRemoveProduct = { id ->
+        viewModel.removeFromCompare(id)
+      },
+      onClearAll = {
+        viewModel.clearCompare()
       }
     )
   }

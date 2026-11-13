@@ -18,4 +18,14 @@ class ExampleRobolectricTest {
     val appName = context.getString(R.string.app_name)
     assertEquals("Arshad Collection", appName)
   }
+
+  @Test
+  fun `notification channel is created on context`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    com.example.util.PushNotificationManager.initNotificationChannel(context)
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+    val channel = manager.getNotificationChannel(com.example.util.PushNotificationManager.CHANNEL_ID_NEW_PRODUCTS)
+    org.junit.Assert.assertNotNull("Notification channel must be created", channel)
+    assertEquals("New Product Arrivals", channel.name)
+  }
 }

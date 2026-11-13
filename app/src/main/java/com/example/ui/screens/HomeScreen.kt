@@ -55,6 +55,7 @@ fun HomeScreen(
   val bestSellers by viewModel.bestSellers.collectAsState()
   val newArrivals by viewModel.newArrivals.collectAsState()
   val wishlistItems by viewModel.wishlistItems.collectAsState()
+  val recentlyViewed by viewModel.recentlyViewed.collectAsState()
   val flashSaleSeconds by viewModel.flashSaleSecondsLeft.collectAsState()
 
   val wishlistedIds = remember(wishlistItems) { wishlistItems.map { it.product.id }.toSet() }
@@ -418,6 +419,22 @@ fun HomeScreen(
           onWishlistToggle = { viewModel.toggleWishlist(it) },
           onAddToCart = { viewModel.addToCart(it) },
           onViewAllClick = { onViewAllClick("Home & Living") }
+        )
+      }
+    }
+
+    // 9.5 Recently Viewed Products
+    item {
+      if (recentlyViewed.isNotEmpty()) {
+        ProductSectionRow(
+          title = "Recently Viewed",
+          subtitle = "Products you recently explored",
+          products = recentlyViewed,
+          wishlistedIds = wishlistedIds,
+          onProductClick = onProductClick,
+          onWishlistToggle = { viewModel.toggleWishlist(it) },
+          onAddToCart = { viewModel.addToCart(it) },
+          onViewAllClick = { onViewAllClick("All Products") }
         )
       }
     }

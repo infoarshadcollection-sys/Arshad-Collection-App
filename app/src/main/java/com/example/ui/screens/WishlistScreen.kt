@@ -32,7 +32,7 @@ fun WishlistScreen(
     EmptyStateView(
       icon = Icons.Outlined.FavoriteBorder,
       title = "Your Wishlist is Empty",
-      subtitle = "Save your favorite luxury suits, bedsheets, crockery, and gadgets here for quick access.",
+      subtitle = "Save your favorite luxury suits, bedsheets, crockery, and accessories here for quick access.",
       actionText = "Explore Collection",
       onActionClick = onExploreClick
     )

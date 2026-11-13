@@ -390,7 +390,7 @@ fun AdminSupabaseView(
             ) {
               Text("Admin Recipient:", style = MaterialTheme.typography.bodySmall, color = TextSecondaryDark)
               Text(
-                "info.arshadcollection@gmail.com",
+                "info@arshadcollection.store",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFF90CAF9),
                 fontWeight = FontWeight.Medium

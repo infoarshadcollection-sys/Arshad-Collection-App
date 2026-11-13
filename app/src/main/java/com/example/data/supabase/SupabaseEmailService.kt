@@ -33,7 +33,7 @@ class SupabaseEmailService(private val config: SupabaseConfig) {
 
   companion object {
     private const val TAG = "SupabaseEmailService"
-    const val ADMIN_EMAIL = "info.arshadcollection@gmail.com"
+    const val ADMIN_EMAIL = "info@arshadcollection.store"
     const val EDGE_FUNCTION_ENDPOINT = "https://mqpssfovovuhfkqhytpg.supabase.co/functions/v1/resend-email"
   }
 
@@ -85,7 +85,7 @@ class SupabaseEmailService(private val config: SupabaseConfig) {
       Log.d(TAG, "Skipping customer email (empty or invalid: '$customerEmail')")
     }
 
-    // 2. Send Admin Notification Email to info.arshadcollection@gmail.com
+    // 2. Send Admin Notification Email to info@arshadcollection.store
     val adminResult = sendOrderNotificationToAdmin(order)
     adminResult.onSuccess {
       adminSent = true
@@ -134,7 +134,7 @@ class SupabaseEmailService(private val config: SupabaseConfig) {
   }
 
   /**
-   * Sends admin order notification email to info.arshadcollection@gmail.com
+   * Sends admin order notification email to info@arshadcollection.store
    * with complete order details.
    */
   suspend fun sendOrderNotificationToAdmin(order: CustomerOrder): Result<String> = withContext(Dispatchers.IO) {
@@ -164,6 +164,88 @@ class SupabaseEmailService(private val config: SupabaseConfig) {
     """.trimIndent()
 
     sendViaEdgeFunction(to = recipient, subject = subject, html = html)
+  }
+
+  /**
+   * Sends a secure password reset email containing a 6-digit OTP and reset token.
+   */
+  suspend fun sendPasswordResetOtpEmail(
+    recipient: String,
+    customerName: String,
+    otpCode: String,
+    resetToken: String
+  ): Result<String> = withContext(Dispatchers.IO) {
+    val cleanEmail = recipient.trim()
+    if (cleanEmail.isBlank()) {
+      return@withContext Result.failure(IllegalArgumentException("Recipient email address is empty"))
+    }
+
+    val subject = "Password Reset Code: $otpCode | Arshad Collection"
+    val htmlBody = buildPasswordResetHtml(customerName, otpCode, resetToken)
+
+    sendViaEdgeFunction(
+      to = cleanEmail,
+      subject = subject,
+      html = htmlBody
+    )
+  }
+
+  private fun buildPasswordResetHtml(customerName: String, otpCode: String, resetToken: String): String {
+    val displayName = customerName.ifBlank { "Valued Customer" }
+    return """
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <title>Password Reset | Arshad Collection</title>
+      </head>
+      <body style="margin: 0; padding: 20px; background-color: #0D0D0D; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #E0E0E0;">
+        <table align="center" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 580px; background-color: #161616; border: 1px solid #2E2E2E; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.5);">
+          <!-- Header -->
+          <tr>
+            <td style="background: linear-gradient(135deg, #1C1A16 0%, #111111 100%); padding: 28px 24px; text-align: center; border-bottom: 2px solid #C5A059;">
+              <h1 style="margin: 0; color: #D4AF37; font-size: 24px; letter-spacing: 2px; text-transform: uppercase; font-weight: 800;">ARSHAD COLLECTION</h1>
+              <p style="margin: 6px 0 0 0; color: #A89F91; font-size: 13px; letter-spacing: 1px;">Security & Account Recovery</p>
+            </td>
+          </tr>
+
+          <!-- Content -->
+          <tr>
+            <td style="padding: 24px;">
+              <p style="font-size: 16px; color: #FFFFFF; margin-top: 0;">Assalam-o-Alaikum <strong>$displayName</strong>,</p>
+              <p style="color: #CCCCCC; font-size: 14px; line-height: 1.6;">
+                We received a request to reset the password for your Arshad Collection account. Please use the following 6-digit verification code:
+              </p>
+
+              <!-- OTP Code Display Box -->
+              <div style="background-color: #1F1B14; border: 2px solid #D4AF37; border-radius: 10px; padding: 18px; text-align: center; margin: 24px 0;">
+                <span style="font-size: 32px; font-weight: 800; letter-spacing: 10px; color: #D4AF37; font-family: monospace;">$otpCode</span>
+                <p style="margin: 8px 0 0 0; color: #A89F91; font-size: 12px;">Valid for 15 minutes</p>
+              </div>
+
+              <p style="color: #CCCCCC; font-size: 14px; line-height: 1.6;">
+                Enter this code in the Arshad Collection app to create your new password.
+              </p>
+
+              <div style="background-color: #1F1F1F; border-left: 4px solid #E57373; padding: 12px 16px; border-radius: 0 6px 6px 0; margin-top: 20px;">
+                <p style="margin: 0; color: #EF9A9A; font-size: 12px; line-height: 1.5;">
+                  <strong>Security Reminder:</strong> If you did not request this password reset, your account is safe and no changes have been made. Please do not share this code with anyone.
+                </p>
+              </div>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="background-color: #0F0F0F; padding: 16px; text-align: center; border-top: 1px solid #222222;">
+              <p style="margin: 0; color: #C5A059; font-size: 12px;">Arshad Collection Mobile Commerce &bull; Style • Quality • Trust</p>
+              <p style="margin: 4px 0 0 0; color: #777777; font-size: 11px;">WhatsApp Support: 0341-3399629 &bull; info@arshadcollection.store</p>
+            </td>
+          </tr>
+        </table>
+      </body>
+      </html>
+    """.trimIndent()
   }
 
   /**
@@ -373,7 +455,7 @@ class SupabaseEmailService(private val config: SupabaseConfig) {
           <tr>
             <td style="background-color: #0F0F0F; padding: 20px; text-align: center; border-top: 1px solid #222222;">
               <p style="margin: 0 0 6px 0; color: #C5A059; font-size: 13px; font-weight: 600;">Arshad Collection Pakistan</p>
-              <p style="margin: 0; color: #707070; font-size: 11px;">Karachi, Pakistan &bull; Phone: 0341-3399629 &bull; info.arshadcollection@gmail.com</p>
+              <p style="margin: 0; color: #707070; font-size: 11px;">Karachi, Pakistan &bull; Phone: 0341-3399629 &bull; info@arshadcollection.store</p>
             </td>
           </tr>
         </table>
@@ -383,7 +465,7 @@ class SupabaseEmailService(private val config: SupabaseConfig) {
   }
 
   /**
-   * Generates a detailed admin notification HTML email for info.arshadcollection@gmail.com
+   * Generates a detailed admin notification HTML email for info@arshadcollection.store
    * containing complete order details.
    */
   private fun buildAdminEmailHtml(order: CustomerOrder): String {

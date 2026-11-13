@@ -40,17 +40,15 @@ fun LoginScreen(
   viewModel: ShopViewModel,
   onNavigateToRegister: () -> Unit,
   onLoginSuccess: () -> Unit,
-  onContinueAsGuest: () -> Unit
+  onContinueAsGuest: () -> Unit,
+  prefilledEmail: String = ""
 ) {
-  var email by remember { mutableStateOf("") }
+  var email by remember(prefilledEmail) { mutableStateOf(prefilledEmail) }
   var username by remember { mutableStateOf("") }
   var password by remember { mutableStateOf("") }
   var isPasswordVisible by remember { mutableStateOf(false) }
 
   var clientError by remember { mutableStateOf<String?>(null) }
-  var showForgotPasswordDialog by remember { mutableStateOf(false) }
-  var forgotEmail by remember { mutableStateOf("") }
-  var forgotMessage by remember { mutableStateOf<String?>(null) }
 
   val authLoading by viewModel.authLoading.collectAsState()
   val authError by viewModel.authError.collectAsState()
@@ -310,9 +308,7 @@ fun LoginScreen(
               fontWeight = FontWeight.Medium,
               modifier = Modifier
                 .clickable {
-                  forgotEmail = email.trim()
-                  forgotMessage = null
-                  showForgotPasswordDialog = true
+                  viewModel.startForgotPasswordFlow(email.trim())
                 }
                 .testTag("login_forgot_password_button")
             )
@@ -377,7 +373,10 @@ fun LoginScreen(
 
       // Guest access option
       TextButton(
-        onClick = { onContinueAsGuest() },
+        onClick = {
+          viewModel.continueAsGuest()
+          onContinueAsGuest()
+        },
         modifier = Modifier.testTag("login_guest_button")
       ) {
         Text(
@@ -389,138 +388,5 @@ fun LoginScreen(
 
       Spacer(modifier = Modifier.height(16.dp))
     }
-  }
-
-  // Forgot Password Dialog
-  if (showForgotPasswordDialog) {
-    var dialogError by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-      onDismissRequest = { showForgotPasswordDialog = false },
-      containerColor = BlackCard,
-      shape = RoundedCornerShape(16.dp),
-      title = {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-          Icon(
-            imageVector = Icons.Outlined.LockReset,
-            contentDescription = null,
-            tint = GoldPrimary
-          )
-          Text(
-            text = "Reset Password",
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            fontSize = 18.sp
-          )
-        }
-      },
-      text = {
-        Column(
-          modifier = Modifier.fillMaxWidth(),
-          verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          if (forgotMessage != null) {
-            Surface(
-              color = GoldPrimary.copy(alpha = 0.15f),
-              shape = RoundedCornerShape(8.dp),
-              border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f)),
-              modifier = Modifier.fillMaxWidth()
-            ) {
-              Text(
-                text = forgotMessage!!,
-                color = Color.White,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(12.dp)
-              )
-            }
-          } else {
-            Text(
-              text = "Enter your registered email address to receive password reset instructions.",
-              color = TextSecondaryDark,
-              fontSize = 13.sp
-            )
-
-            if (dialogError != null) {
-              Text(
-                text = dialogError!!,
-                color = MaterialTheme.colorScheme.error,
-                fontSize = 12.sp
-              )
-            }
-
-            OutlinedTextField(
-              value = forgotEmail,
-              onValueChange = {
-                forgotEmail = it
-                dialogError = null
-              },
-              label = { Text("Registered Email") },
-              placeholder = { Text("name@example.com") },
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = GoldPrimary,
-                unfocusedBorderColor = Color.DarkGray,
-                focusedLabelColor = GoldPrimary,
-                unfocusedLabelColor = TextSecondaryDark,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                cursorColor = GoldPrimary
-              ),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("forgot_password_email_input")
-            )
-          }
-        }
-      },
-      confirmButton = {
-        if (forgotMessage == null) {
-          Button(
-            onClick = {
-              val clean = forgotEmail.trim()
-              if (clean.isEmpty() || !SecurityHelper.isValidEmail(clean)) {
-                dialogError = "Please enter a valid email address."
-                return@Button
-              }
-              viewModel.requestPasswordReset(clean) { resultMsg ->
-                forgotMessage = resultMsg
-              }
-            },
-            colors = ButtonDefaults.buttonColors(
-              containerColor = GoldPrimary,
-              contentColor = BlackMain
-            ),
-            shape = RoundedCornerShape(8.dp),
-            modifier = Modifier.testTag("forgot_password_submit_button")
-          ) {
-            Text("Reset Password", fontWeight = FontWeight.Bold)
-          }
-        } else {
-          Button(
-            onClick = { showForgotPasswordDialog = false },
-            colors = ButtonDefaults.buttonColors(
-              containerColor = GoldPrimary,
-              contentColor = BlackMain
-            ),
-            shape = RoundedCornerShape(8.dp)
-          ) {
-            Text("Done", fontWeight = FontWeight.Bold)
-          }
-        }
-      },
-      dismissButton = {
-        if (forgotMessage == null) {
-          TextButton(
-            onClick = { showForgotPasswordDialog = false }
-          ) {
-            Text("Cancel", color = TextSecondaryDark)
-          }
-        }
-      }
-    )
   }
 }

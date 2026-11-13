@@ -93,10 +93,44 @@ enum class OrderStatus(val displayName: String, val stepIndex: Int) {
   PROCESSING("Processing", 2),
   PACKED("Packed", 3),
   SHIPPED("Shipped", 4),
-  OUT_FOR_DELIVERY("Out for Delivery", 5),
-  DELIVERED("Delivered", 6),
+  IN_TRANSIT("In Transit", 5),
+  OUT_FOR_DELIVERY("Out for Delivery", 6),
+  DELIVERED("Delivered", 7),
+  FAILED_DELIVERY("Failed Delivery", -3),
   CANCELLED("Cancelled", -1),
   RETURNED("Returned", -2)
+}
+
+data class CourierCompany(
+  val id: Long = 0,
+  val code: String,
+  val name: String,
+  val trackingUrlTemplate: String = "",
+  val logoUrl: String = "",
+  val helpline: String = "",
+  val isCustom: Boolean = false,
+  val isActive: Boolean = true
+)
+
+data class ShipmentCheckpoint(
+  val id: String = java.util.UUID.randomUUID().toString(),
+  val orderId: Long = 0,
+  val status: OrderStatus = OrderStatus.IN_TRANSIT,
+  val location: String = "",
+  val district: String = "",
+  val taluka: String = "",
+  val village: String = "",
+  val nextDestination: String = "",
+  val date: String = "",
+  val time: String = "",
+  val notes: String = "",
+  val timestamp: Long = System.currentTimeMillis()
+) {
+  val fullLocationDisplay: String
+    get() {
+      val parts = listOf(village, taluka, district, location).filter { it.isNotBlank() }
+      return if (parts.isNotEmpty()) parts.joinToString(", ") else location.ifBlank { "In Transit" }
+    }
 }
 
 data class CustomerOrder(
@@ -121,9 +155,44 @@ data class CustomerOrder(
   val paymentStatus: String = "Pending",
   val orderStatus: OrderStatus = OrderStatus.PENDING,
   val trackingNumber: String = "",
+  val courier: String = "TCS Express",
   val notes: String = "",
+  val currentLocation: String = "",
+  val nextDestination: String = "",
+  val locationDetails: String = "",
+  val shipmentNotes: String = "",
+  val estimatedDeliveryDate: String = "",
+  val shipmentHistory: List<ShipmentCheckpoint> = emptyList(),
+  val orderSource: String = "Android App",
   val createdAt: Long = System.currentTimeMillis()
 )
+
+data class ReturnExchangeRequest(
+  val id: Long = 0,
+  val orderNumber: String,
+  val customerName: String,
+  val customerPhone: String,
+  val customerEmail: String,
+  val requestType: String = "EXCHANGE", // RETURN or EXCHANGE
+  val reason: String,
+  val details: String = "",
+  val status: String = "PENDING", // PENDING, APPROVED, REJECTED, COMPLETED
+  val adminNotes: String = "",
+  val createdAt: Long = System.currentTimeMillis()
+)
+
+data class AccountDeletionRequest(
+  val id: Long = 0,
+  val userId: String,
+  val userEmail: String,
+  val username: String,
+  val reason: String = "",
+  val status: String = "PENDING_REVIEW", // PENDING_REVIEW, APPROVED, COMPLETED, REJECTED
+  val adminNotes: String = "",
+  val createdAt: Long = System.currentTimeMillis(),
+  val reviewedAt: Long? = null
+)
+
 
 data class Review(
   val id: Long = 0,
@@ -165,21 +234,26 @@ data class NotificationItem(
   val id: Long = 0,
   val title: String,
   val message: String,
-  val type: String = "PROMO", // ORDER, PROMO, SYSTEM
+  val type: String = "PROMO", // ORDER, PROMO, SYSTEM, NEW_PRODUCT, PRODUCT_UPDATE, ANNOUNCEMENT
+  val imageUrl: String = "",
+  val actionLink: String = "",
+  val deliveryStatus: String = "DELIVERED", // SENT, DELIVERED, PENDING
   val timestamp: Long = System.currentTimeMillis(),
   val isRead: Boolean = false
 )
 
 data class AppSettings(
   val whatsappNumber: String = "03413399629",
-  val supportEmail: String = "info.arshadcollection@gmail.com",
-  val currencySymbol: String = "Rs.",
+  val supportEmail: String = "info@arshadcollection.store",
+  val currencySymbol: String = "PKR",
   val defaultDeliveryFee: Double = 200.0,
   val freeDeliveryThreshold: Double = 3000.0,
   val isMaintenanceMode: Boolean = false,
-  val aboutText: String = "Arshad Collection is an online retail store focused on bringing customers quality products across fashion, home textiles, lifestyle, beauty, gadgets, cultural products and more.",
+  val aboutText: String = "Arshad Collection is a premier online retail enterprise based in Mithi, Tharparkar, Sindh, Pakistan, founded by Arshad Ahmed. Built on the core values of Style • Quality • Trust, we deliver premium Men's and Women's Eastern apparel, luxury home textiles, authentic Multani cultural handicrafts, and crockery to households across Pakistan.",
   val tagline: String = "Style • Quality • Trust",
-  val ownerName: String = "Arshad Ahmed"
+  val ownerName: String = "Arshad Ahmed",
+  val storeLocation: String = "Mithi, Tharparkar, Sindh, Pakistan",
+  val websiteUrl: String = "https://www.arshadcollection.store"
 )
 
 data class User(
@@ -190,4 +264,47 @@ data class User(
   val role: String = "CUSTOMER",
   val createdAt: Long = System.currentTimeMillis()
 )
+
+data class PasswordResetInitiation(
+  val email: String,
+  val message: String,
+  val token: String,
+  val expiresAt: Long
+)
+
+data class SavedAddress(
+  val id: Long = 0,
+  val userUid: String = "",
+  val fullName: String = "",
+  val phone: String = "",
+  val email: String = "",
+  val address: String = "",
+  val city: String = "Karachi",
+  val area: String = "",
+  val postalCode: String = "",
+  val isDefault: Boolean = true,
+  val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class ProductAlert(
+  val id: Long = 0,
+  val productId: Long,
+  val productName: String,
+  val userUid: String = "guest_user",
+  val alertType: String = "PRICE_DROP", // "PRICE_DROP" or "BACK_IN_STOCK"
+  val targetPrice: Double = 0.0,
+  val currentPrice: Double = 0.0,
+  val createdAt: Long = System.currentTimeMillis(),
+  val isActive: Boolean = true
+)
+
+data class LoyaltyAccount(
+  val userUid: String = "",
+  val pointsBalance: Int = 150,
+  val referralCode: String = "",
+  val totalSavedPkr: Double = 350.0,
+  val referralCount: Int = 2
+)
+
+
 

@@ -45,10 +45,7 @@ fun ArshadBrandLogo(
   Box(
     modifier = modifier
       .size(size.dp)
-      .aspectRatio(1f)
-      .clip(RoundedCornerShape(8.dp))
-      .background(Color.Black)
-      .border(0.8.dp, GoldPrimary.copy(alpha = 0.35f), RoundedCornerShape(8.dp)),
+      .aspectRatio(1f),
     contentAlignment = Alignment.Center
   ) {
     Image(

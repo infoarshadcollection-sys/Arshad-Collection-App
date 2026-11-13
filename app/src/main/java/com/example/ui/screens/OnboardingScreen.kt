@@ -49,7 +49,7 @@ fun OnboardingScreen(
     ),
     OnboardingPage(
       title = "Quality Products at Great Prices",
-      subtitle = "From Egyptian cotton bedsheets and blackout curtains to crockery and smart lifestyle gadgets, quality is guaranteed.",
+      subtitle = "From Egyptian cotton bedsheets and blackout curtains to crockery and authentic cultural handicrafts, quality is guaranteed.",
       icon = Icons.Outlined.Diamond,
       badge = "STYLE • QUALITY • TRUST"
     ),

@@ -17,6 +17,7 @@ interface SupabaseRealtimeListener {
   fun onProductUpserted(product: Product)
   fun onProductDeleted(supabaseId: String)
   fun onCategoryChanged()
+  fun onOrderUpserted(orderNumber: String)
   fun onConnectionChanged(isConnected: Boolean)
 }
 
@@ -54,6 +55,11 @@ class SupabaseRealtimeManager(
   fun connect() {
     if (!config.isConfigured()) {
       Log.d(TAG, "Cannot connect to Realtime: Supabase credentials not configured.")
+      _connectionState.value = RealtimeConnectionState.Disconnected
+      return
+    }
+    if (client.isQuotaRestricted()) {
+      Log.d(TAG, "Skipping Realtime connection: Supabase quota temporarily restricted.")
       _connectionState.value = RealtimeConnectionState.Disconnected
       return
     }
@@ -175,7 +181,29 @@ class SupabaseRealtimeManager(
       })
     }
     ws.send(categoriesJoinMsg.toString())
-    Log.d(TAG, "Sent join subscriptions for tables '$productsTable' & '$categoriesTable'")
+
+    // Join orders postgres_changes (Realtime order sync for Admin & Customers)
+    val ordersJoinMsg = JSONObject().apply {
+      put("topic", "realtime:public:orders")
+      put("event", "phx_join")
+      put("ref", refCounter.getAndIncrement().toString())
+      put("payload", JSONObject().apply {
+        put("config", JSONObject().apply {
+          put("broadcast", JSONObject().apply { put("self", false) })
+          put("presence", JSONObject().apply { put("key", "") })
+          put("postgres_changes", JSONArray().apply {
+            put(JSONObject().apply {
+              put("event", "*")
+              put("schema", "public")
+              put("table", "orders")
+            })
+          })
+        })
+      })
+    }
+    ws.send(ordersJoinMsg.toString())
+
+    Log.d(TAG, "Sent join subscriptions for tables '$productsTable', '$categoriesTable', 'orders'")
   }
 
   private fun startHeartbeat() {
@@ -204,11 +232,11 @@ class SupabaseRealtimeManager(
   }
 
   private fun scheduleReconnect() {
-    if (isIntentionallyClosed) return
+    if (isIntentionallyClosed || client.isQuotaRestricted()) return
     reconnectJob?.cancel()
     reconnectJob = scope.launch {
       delay(5000L) // Wait 5 seconds before reconnecting
-      if (!isIntentionallyClosed && config.isConfigured()) {
+      if (!isIntentionallyClosed && config.isConfigured() && !client.isQuotaRestricted()) {
         Log.d(TAG, "Attempting Supabase Realtime reconnection...")
         connect()
       }
@@ -232,6 +260,18 @@ class SupabaseRealtimeManager(
 
         if (topic.contains("categories")) {
           listener?.onCategoryChanged()
+          return
+        }
+
+        if (topic.contains("orders")) {
+          val orderNumber = when {
+            record?.has("order_number") == true -> record.optString("order_number")
+            oldRecord?.has("order_number") == true -> oldRecord.optString("order_number")
+            record?.has("id") == true -> record.optString("id")
+            else -> ""
+          }
+          Log.d(TAG, "Realtime order event on orders table for orderNumber='$orderNumber'")
+          listener?.onOrderUpserted(orderNumber)
           return
         }
 

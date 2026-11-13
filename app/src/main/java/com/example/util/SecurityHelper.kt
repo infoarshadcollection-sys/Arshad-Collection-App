@@ -47,4 +47,88 @@ object SecurityHelper {
     val computedHash = hashPassword(password, salt)
     return computedHash == expectedHash
   }
+
+  /**
+   * Evaluates password strength based on length, mixed casing, digits, and special characters.
+   */
+  data class PasswordStrength(
+    val score: Int, // 0 to 4
+    val label: String,
+    val progress: Float, // 0.0 to 1.0
+    val isAcceptable: Boolean
+  )
+
+  fun evaluatePasswordStrength(password: String): PasswordStrength {
+    if (password.isEmpty()) {
+      return PasswordStrength(0, "Empty", 0.0f, false)
+    }
+    if (password.length < 8) {
+      return PasswordStrength(1, "Too Short (Min. 8 chars)", 0.25f, false)
+    }
+
+    var score = 1
+    val hasLower = password.any { it.isLowerCase() }
+    val hasUpper = password.any { it.isUpperCase() }
+    val hasDigit = password.any { it.isDigit() }
+    val hasSpecial = password.any { !it.isLetterOrDigit() }
+
+    if (hasLower && hasUpper) score++
+    if (hasDigit) score++
+    if (hasSpecial) score++
+
+    val label = when (score) {
+      1 -> "Weak"
+      2 -> "Fair"
+      3 -> "Good"
+      4 -> "Strong"
+      else -> "Very Strong"
+    }
+
+    val progress = when (score) {
+      1 -> 0.35f
+      2 -> 0.60f
+      3 -> 0.85f
+      else -> 1.0f
+    }
+
+    return PasswordStrength(score, label, progress, password.length >= 8)
+  }
+
+  /**
+   * Generates a cryptographically secure random password with mixed cases, numbers, and symbols.
+   */
+  fun generateStrongPassword(length: Int = 12): String {
+    val upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+    val lower = "abcdefghijkmnopqrstuvwxyz"
+    val digits = "23456789"
+    val symbols = "!@#$%^&*"
+    val allChars = upper + lower + digits + symbols
+
+    val random = SecureRandom()
+    val passwordChars = mutableListOf<Char>()
+
+    // Ensure at least one of each category
+    passwordChars.add(upper[random.nextInt(upper.length)])
+    passwordChars.add(lower[random.nextInt(lower.length)])
+    passwordChars.add(digits[random.nextInt(digits.length)])
+    passwordChars.add(symbols[random.nextInt(symbols.length)])
+
+    // Fill remaining
+    for (i in 4 until length) {
+      passwordChars.add(allChars[random.nextInt(allChars.length)])
+    }
+
+    // Shuffle
+    passwordChars.shuffle(random)
+    return passwordChars.joinToString("")
+  }
+
+  /**
+   * Generates a secure 6-digit numeric OTP for verification.
+   */
+  fun generateOtp(): String {
+    val random = SecureRandom()
+    val number = 100000 + random.nextInt(900000)
+    return number.toString()
+  }
 }
