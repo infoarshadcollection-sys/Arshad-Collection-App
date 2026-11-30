@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -50,7 +51,7 @@ fun ProductDetailScreen(
   onCartClick: () -> Unit,
   onBuyNowClick: () -> Unit
 ) {
-  val product = viewModel.selectedProduct.collectAsState().value
+  val selectedProductState = viewModel.selectedProduct.collectAsState().value
   val selectedSize by viewModel.selectedSize.collectAsState()
   val selectedColor by viewModel.selectedColor.collectAsState()
   val selectedQuantity by viewModel.selectedQuantity.collectAsState()
@@ -58,9 +59,18 @@ fun ProductDetailScreen(
   val wishlistItems by viewModel.wishlistItems.collectAsState()
   val cartItems by viewModel.cartItems.collectAsState()
   val allProducts by viewModel.allProducts.collectAsState()
+  val homepageFlashSaleState by viewModel.homepageFlashSaleState.collectAsState()
+  val flashSaleSeconds by viewModel.flashSaleSecondsLeft.collectAsState()
   val recentlyViewed by viewModel.recentlyViewed.collectAsState()
   val compareProducts by viewModel.compareProducts.collectAsState()
   val userAlerts by viewModel.userAlerts.collectAsState()
+  val appSettings by viewModel.appSettings.collectAsState()
+  val product = remember(selectedProductState, allProducts) {
+    selectedProductState?.let { sel -> allProducts.find { it.id == sel.id } ?: sel }
+  }
+  val isOnActiveFlashSale = remember(product, homepageFlashSaleState) {
+    product != null && homepageFlashSaleState.products.any { it.id == product.id }
+  }
 
   val context = LocalContext.current
 
@@ -99,6 +109,7 @@ fun ProductDetailScreen(
 
   var activeImageIndex by remember { mutableStateOf(0) }
   var showWriteReviewDialog by remember { mutableStateOf(false) }
+  var showSizeGuideDialog by remember { mutableStateOf(false) }
   var addedToCartSnackbar by remember { mutableStateOf(false) }
 
   // Review Dialog form state
@@ -145,7 +156,7 @@ fun ProductDetailScreen(
                 quantity = selectedQuantity,
                 price = product.currentPrice * selectedQuantity
               )
-              WhatsAppHelper.openWhatsApp(context, msg)
+              WhatsAppHelper.openWhatsApp(context, msg, appSettings.whatsappNumber.ifBlank { "03413399629" })
             },
             modifier = Modifier
               .size(48.dp)
@@ -451,6 +462,33 @@ fun ProductDetailScreen(
               }
             }
           }
+
+          if (isOnActiveFlashSale && flashSaleSeconds > 0) {
+            Surface(
+              color = GoldPrimary.copy(alpha = 0.14f),
+              shape = RoundedCornerShape(8.dp),
+              border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f))
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.FlashOn,
+                  contentDescription = null,
+                  tint = GoldWarm,
+                  modifier = Modifier.size(16.dp)
+                )
+                Text(
+                  text = "${homepageFlashSaleState.title.ifBlank { "Flash Sale" }} • Ends in ${com.example.data.model.FlashSaleCalculator.formatCountdownHhMmSs(flashSaleSeconds.toLong())}",
+                  color = GoldPrimary,
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.Bold
+                )
+              }
+            }
+          }
         }
       }
 
@@ -585,7 +623,16 @@ fun ProductDetailScreen(
               verticalAlignment = Alignment.CenterVertically
             ) {
               Text("Select Size / Variant", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-              Text("Size Guide", color = GoldPrimary, fontSize = 12.sp, modifier = Modifier.clickable { })
+              Text(
+                text = "Size Guide",
+                color = GoldPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                  .clickable { showSizeGuideDialog = true }
+                  .padding(horizontal = 4.dp, vertical = 4.dp)
+                  .testTag("product_size_guide_button")
+              )
             }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -729,7 +776,8 @@ fun ProductDetailScreen(
       // 9. Delivery Availability Checker in Pakistan Card
       item {
         DeliveryCheckerWidget(
-          currentOrderAmount = product.currentPrice,
+          currentOrderAmount = product.currentPrice * selectedQuantity,
+          appSettings = appSettings,
           modifier = Modifier.padding(horizontal = 16.dp)
         )
       }
@@ -948,6 +996,64 @@ fun ProductDetailScreen(
       dismissButton = {
         TextButton(onClick = { showWriteReviewDialog = false }) {
           Text("Cancel", color = TextSecondaryDark)
+        }
+      }
+    )
+  }
+
+  // Size Guide Modal
+  if (showSizeGuideDialog) {
+    AlertDialog(
+      onDismissRequest = { showSizeGuideDialog = false },
+      containerColor = BlackSurface,
+      title = {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Icon(Icons.Outlined.Straighten, contentDescription = null, tint = GoldPrimary)
+          Text("Arshad Collection Size Guide", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        }
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text("Eastern Apparel (Shalwar Kameez / Kurta / Abaya)", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+          Surface(
+            color = BlackCard,
+            shape = RoundedCornerShape(8.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text("• Small (S): Chest 38\" | Length 39\" | Shoulder 17\"", color = Color.White, fontSize = 11.sp)
+              Text("• Medium (M): Chest 40\" | Length 40\" | Shoulder 18\"", color = Color.White, fontSize = 11.sp)
+              Text("• Large (L): Chest 42\" | Length 41\" | Shoulder 19\"", color = Color.White, fontSize = 11.sp)
+              Text("• XL: Chest 44\" | Length 42\" | Shoulder 20\"", color = Color.White, fontSize = 11.sp)
+            }
+          }
+          Text("Luxury Home Textiles (Bedsheets & Curtains)", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+          Surface(
+            color = BlackCard,
+            shape = RoundedCornerShape(8.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text("• Single: 60\" x 90\" + 1 Pillow Cover", color = Color.White, fontSize = 11.sp)
+              Text("• Queen: 90\" x 98\" + 2 Pillow Covers", color = Color.White, fontSize = 11.sp)
+              Text("• King: 96\" x 108\" + 2 Pillow Covers", color = Color.White, fontSize = 11.sp)
+            }
+          }
+          Text("Traditional Footwear (Peshawari Chappal & Khussa)", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+          Text("• Standard PK/EU sizes 39 to 44 (Fits true to size).", color = TextSecondaryDark, fontSize = 11.sp)
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = { showSizeGuideDialog = false },
+          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)
+        ) {
+          Text("Got it", fontWeight = FontWeight.Bold)
         }
       }
     )

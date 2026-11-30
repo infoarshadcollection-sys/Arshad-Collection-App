@@ -217,8 +217,9 @@ class ExampleUnitTest {
         com.example.data.model.OrderItem(
           productId = 101L,
           productName = "Royal Gold Ajrak Shawl",
+          sku = "AC-AJK-101",
           quantity = 2,
-          price = 4500.0
+          unitPrice = 4500.0
         )
       ),
       subtotal = 9000.0,
@@ -235,7 +236,7 @@ class ExampleUnitTest {
     assertEquals(1, order.items.size)
     assertEquals("Royal Gold Ajrak Shawl", order.items[0].productName)
     assertEquals(2, order.items[0].quantity)
-    assertEquals(4500.0, order.items[0].price, 0.01)
+    assertEquals(4500.0, order.items[0].unitPrice, 0.01)
     assertEquals(9000.0, order.total, 0.01)
     assertEquals("COD", order.paymentMethod)
     assertEquals(com.example.data.model.OrderStatus.PENDING, order.orderStatus)

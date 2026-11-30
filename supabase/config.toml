@@ -1,0 +1,14 @@
+# Arshad Collection Supabase CLI Configuration
+# Preserves JWT verification exemptions for public-facing or custom-authenticated Edge Functions.
+
+[functions.auto-migrate-sync]
+verify_jwt = false
+
+[functions.send-push-notification]
+verify_jwt = false
+
+[functions.resend-email]
+verify_jwt = false
+
+[functions.firebase-auth-bridge]
+verify_jwt = false

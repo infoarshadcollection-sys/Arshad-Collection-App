@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -12,6 +13,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -21,7 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,58 +64,14 @@ fun SearchScreen(
       .fillMaxSize()
       .background(MaterialTheme.colorScheme.background)
   ) {
-    // 1. Search Input Bar
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-      OutlinedTextField(
-        value = searchQuery,
-        onValueChange = { viewModel.performSearch(it) },
-        placeholder = { Text("Search products, brands, materials...") },
-        leadingIcon = {
-          Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = GoldPrimary)
-        },
-        trailingIcon = {
-          if (searchQuery.isNotEmpty()) {
-            IconButton(onClick = { viewModel.clearSearch() }) {
-              Icon(imageVector = Icons.Default.Clear, contentDescription = "Clear", tint = TextSecondaryDark)
-            }
-          }
-        },
-        modifier = Modifier.weight(1f),
-        shape = RoundedCornerShape(12.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-          focusedBorderColor = GoldPrimary,
-          unfocusedBorderColor = BlackCardBorder,
-          focusedContainerColor = BlackSurfaceVariant,
-          unfocusedContainerColor = BlackSurfaceVariant,
-          focusedTextColor = Color.White,
-          unfocusedTextColor = Color.White,
-          cursorColor = GoldPrimary
-        ),
-        singleLine = true
-      )
-
-      // Filter Button
-      IconButton(
-        onClick = { showFilterBottomSheet = true },
-        modifier = Modifier
-          .size(52.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .background(if (currentFilter != FilterState()) GoldPrimary else BlackSurfaceVariant)
-          .border(1.dp, if (currentFilter != FilterState()) GoldPrimary else BlackCardBorder, RoundedCornerShape(12.dp))
-      ) {
-        Icon(
-          imageVector = Icons.Outlined.Tune,
-          contentDescription = "Filter",
-          tint = if (currentFilter != FilterState()) BlackMain else GoldPrimary
-        )
-      }
-    }
+    // 1. Search Input Bar & Filter Button Row
+    SearchInputBarRow(
+      searchQuery = searchQuery,
+      isFilterActive = currentFilter != FilterState(),
+      onQueryChange = { viewModel.performSearch(it) },
+      onClearClick = { viewModel.clearSearch() },
+      onFilterClick = { showFilterBottomSheet = true }
+    )
 
     // 2. Sort & Active Filters Bar
     Row(
@@ -515,3 +476,121 @@ fun SearchScreen(
     }
   }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SearchInputBarRow(
+  searchQuery: String,
+  isFilterActive: Boolean,
+  onQueryChange: (String) -> Unit,
+  onClearClick: () -> Unit,
+  onFilterClick: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val interactionSource = remember { MutableInteractionSource() }
+  val searchShape = RoundedCornerShape(12.dp)
+  val searchColors = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = GoldPrimary,
+    unfocusedBorderColor = BlackCardBorder,
+    focusedContainerColor = BlackSurfaceVariant,
+    unfocusedContainerColor = BlackSurfaceVariant,
+    focusedTextColor = Color.White,
+    unfocusedTextColor = Color.White,
+    cursorColor = GoldPrimary
+  )
+
+  Row(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp)
+  ) {
+    BasicTextField(
+      value = searchQuery,
+      onValueChange = onQueryChange,
+      modifier = Modifier
+        .weight(1f)
+        .height(52.dp)
+        .testTag("search_input_bar"),
+      singleLine = true,
+      textStyle = LocalTextStyle.current.copy(color = Color.White),
+      cursorBrush = SolidColor(GoldPrimary),
+      interactionSource = interactionSource,
+      decorationBox = { innerTextField ->
+        OutlinedTextFieldDefaults.DecorationBox(
+          value = searchQuery,
+          innerTextField = innerTextField,
+          enabled = true,
+          singleLine = true,
+          visualTransformation = VisualTransformation.None,
+          interactionSource = interactionSource,
+          placeholder = {
+            Text(
+              text = "Search products, brands, materials...",
+              color = TextSecondaryDark,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+          },
+          leadingIcon = {
+            Icon(
+              imageVector = Icons.Default.Search,
+              contentDescription = "Search",
+              tint = GoldPrimary
+            )
+          },
+          trailingIcon = if (searchQuery.isNotEmpty()) {
+            {
+              IconButton(
+                onClick = onClearClick,
+                modifier = Modifier.testTag("search_clear_button")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Clear,
+                  contentDescription = "Clear search",
+                  tint = TextSecondaryDark
+                )
+              }
+            }
+          } else {
+            null
+          },
+          colors = searchColors,
+          contentPadding = OutlinedTextFieldDefaults.contentPadding(
+            start = 16.dp,
+            top = 0.dp,
+            end = 16.dp,
+            bottom = 0.dp
+          ),
+          container = {
+            OutlinedTextFieldDefaults.Container(
+              enabled = true,
+              isError = false,
+              interactionSource = interactionSource,
+              colors = searchColors,
+              shape = searchShape
+            )
+          }
+        )
+      }
+    )
+
+    IconButton(
+      onClick = onFilterClick,
+      modifier = Modifier
+        .size(52.dp)
+        .clip(RoundedCornerShape(12.dp))
+        .background(if (isFilterActive) GoldPrimary else BlackSurfaceVariant)
+        .border(1.dp, if (isFilterActive) GoldPrimary else BlackCardBorder, RoundedCornerShape(12.dp))
+        .testTag("search_filter_button")
+    ) {
+      Icon(
+        imageVector = Icons.Outlined.Tune,
+        contentDescription = "Filter Products",
+        tint = if (isFilterActive) BlackMain else GoldPrimary
+      )
+    }
+  }
+}
+

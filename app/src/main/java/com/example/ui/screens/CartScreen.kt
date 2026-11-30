@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -28,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CartItem
+import com.example.data.model.DeliveryCalculator
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ProductImageView
 import com.example.ui.theme.*
@@ -46,6 +48,7 @@ fun CartScreen(
   val cartSummary by viewModel.cartSummary.collectAsState()
   val appliedCoupon by viewModel.appliedCouponCode.collectAsState()
   val couponError by viewModel.couponErrorMessage.collectAsState()
+  val appSettings by viewModel.appSettings.collectAsState()
 
   var couponInput by remember { mutableStateOf("") }
   val context = LocalContext.current
@@ -118,55 +121,62 @@ fun CartScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
       ) {
-        // 1. Free Shipping Progress Bar
-        item {
-          Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = BlackCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
-            shape = RoundedCornerShape(10.dp)
-          ) {
-            Column(
-              modifier = Modifier.padding(14.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp)
+        // 1. Free Shipping Progress Bar (Controlled by Admin Panel Settings)
+        if (appSettings.isFreeDeliveryEnabled) {
+          item {
+            val isUnlocked = DeliveryCalculator.isFreeDeliveryUnlocked(cartSummary.subtotal, appSettings)
+            val progressMessage = DeliveryCalculator.formatProgressMessage(
+              subtotal = cartSummary.subtotal,
+              settings = appSettings,
+              currencyFormatter = { amount -> CurrencyFormatter.format(amount) }
+            )
+            Card(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("cart_free_delivery_card"),
+              colors = CardDefaults.cardColors(containerColor = BlackCard),
+              border = androidx.compose.foundation.BorderStroke(1.dp, if (isUnlocked) GreenStock.copy(alpha = 0.6f) else BlackCardBorder),
+              shape = RoundedCornerShape(10.dp)
             ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+              Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
               ) {
                 Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp)
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
                 ) {
-                  Icon(
-                    imageVector = Icons.Outlined.LocalShipping,
-                    contentDescription = null,
-                    tint = GoldPrimary,
-                    modifier = Modifier.size(16.dp)
-                  )
-                  Text(
-                    text = if (cartSummary.amountNeededForFreeDelivery <= 0) {
-                      "🎉 Congratulations! You have unlocked FREE Delivery!"
-                    } else {
-                      "Add ${CurrencyFormatter.format(cartSummary.amountNeededForFreeDelivery)} more for FREE Delivery"
-                    },
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (cartSummary.amountNeededForFreeDelivery <= 0) GreenStock else Color.White
-                  )
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                  ) {
+                    Icon(
+                      imageVector = Icons.Outlined.LocalShipping,
+                      contentDescription = "Free Delivery Progress",
+                      tint = if (isUnlocked) GreenStock else GoldPrimary,
+                      modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                      text = progressMessage,
+                      fontSize = 12.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = if (isUnlocked) GreenStock else Color.White
+                    )
+                  }
                 }
-              }
 
-              LinearProgressIndicator(
-                progress = { cartSummary.freeDeliveryProgress },
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(6.dp)
-                  .clip(RoundedCornerShape(3.dp)),
-                color = GoldPrimary,
-                trackColor = BlackSurfaceVariant
-              )
+                LinearProgressIndicator(
+                  progress = { cartSummary.freeDeliveryProgress },
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .testTag("cart_free_delivery_progress"),
+                  color = if (isUnlocked) GreenStock else GoldPrimary,
+                  trackColor = BlackSurfaceVariant
+                )
+              }
             }
           }
         }
@@ -325,24 +335,26 @@ fun CartScreen(
 
         // 5. WhatsApp Order Alternative
         item {
+          val whatsappDisplay = appSettings.whatsappNumber.ifBlank { "03413399629" }
           OutlinedButton(
             onClick = {
               val itemsText = cartItems.joinToString("\n") {
                 "• ${it.product.name} (Qty: ${it.quantity}${if (it.selectedSize.isNotBlank()) ", Size: ${it.selectedSize}" else ""}) - ${CurrencyFormatter.format(it.itemTotal)}"
               }
               val msg = WhatsAppHelper.createCartOrderMessage(itemsText, cartSummary.grandTotal)
-              WhatsAppHelper.openWhatsApp(context, msg)
+              WhatsAppHelper.openWhatsApp(context, msg, whatsappDisplay)
             },
             modifier = Modifier
               .fillMaxWidth()
-              .height(48.dp),
+              .height(48.dp)
+              .testTag("cart_whatsapp_order_button"),
             shape = RoundedCornerShape(10.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, WhatsAppGreen),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = WhatsAppGreen)
           ) {
             Icon(imageVector = Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Order via WhatsApp (03413399629)", fontWeight = FontWeight.Bold)
+            Text("Order via WhatsApp ($whatsappDisplay)", fontWeight = FontWeight.Bold)
           }
         }
       }

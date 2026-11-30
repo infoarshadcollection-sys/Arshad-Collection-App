@@ -17,7 +17,17 @@ interface SupabaseRealtimeListener {
   fun onProductUpserted(product: Product)
   fun onProductDeleted(supabaseId: String)
   fun onCategoryChanged()
+  fun onBannerChanged() {}
+  fun onCouponChanged() {}
+  fun onSettingsChanged() {}
   fun onOrderUpserted(orderNumber: String)
+  fun onOrderDeleted(orderNumber: String)
+  fun onNotificationReceived(notification: RemoteNotificationRecord)
+  fun onFlashSaleChanged() {}
+  fun onReturnExchangeChanged() {}
+  fun onAccountDeletionChanged() {}
+  fun onReviewChanged() {}
+  fun onCustomerProfileChanged() {}
   fun onConnectionChanged(isConnected: Boolean)
 }
 
@@ -34,6 +44,9 @@ class SupabaseRealtimeManager(
 
   private val _connectionState = MutableStateFlow<RealtimeConnectionState>(RealtimeConnectionState.Disconnected)
   val connectionState: StateFlow<RealtimeConnectionState> = _connectionState.asStateFlow()
+
+  private val _channelStatuses = MutableStateFlow<Map<String, String>>(emptyMap())
+  val channelStatuses: StateFlow<Map<String, String>> = _channelStatuses.asStateFlow()
 
   private var webSocket: WebSocket? = null
   private var heartbeatJob: Job? = null
@@ -78,12 +91,15 @@ class SupabaseRealtimeManager(
     try {
       val parsedUri = Uri.parse(rawUrl)
       val host = parsedUri.host ?: return
-      val wsUrl = "wss://$host/realtime/v1/websocket?apikey=$anonKey&vsn=1.0.0"
+      val portSuffix = if (parsedUri.port > 0) ":${parsedUri.port}" else ""
+      val scheme = if (parsedUri.scheme.equals("http", ignoreCase = true)) "ws" else "wss"
+      val wsUrl = "$scheme://$host$portSuffix/realtime/v1/websocket?apikey=$anonKey&vsn=1.0.0"
 
+      val authBearer = client.getRealtimeBearerToken().ifBlank { anonKey }
       val request = Request.Builder()
         .url(wsUrl)
         .addHeader("apikey", anonKey)
-        .addHeader("Authorization", "Bearer $anonKey")
+        .addHeader("Authorization", "Bearer $authBearer")
         .build()
 
       webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
@@ -134,6 +150,12 @@ class SupabaseRealtimeManager(
     webSocket?.close(1000, "App paused or disconnected")
     webSocket = null
     _connectionState.value = RealtimeConnectionState.Disconnected
+    _channelStatuses.value = emptyMap()
+  }
+
+  fun reconnect() {
+    disconnect()
+    connect()
   }
 
   private fun subscribeToChannels(ws: WebSocket) {
@@ -203,7 +225,62 @@ class SupabaseRealtimeManager(
     }
     ws.send(ordersJoinMsg.toString())
 
-    Log.d(TAG, "Sent join subscriptions for tables '$productsTable', '$categoriesTable', 'orders'")
+    // Join notifications postgres_changes (Realtime push broadcast sync for all open customer apps)
+    val notificationsJoinMsg = JSONObject().apply {
+      put("topic", "realtime:public:notifications")
+      put("event", "phx_join")
+      put("ref", refCounter.getAndIncrement().toString())
+      put("payload", JSONObject().apply {
+        put("config", JSONObject().apply {
+          put("broadcast", JSONObject().apply { put("self", false) })
+          put("presence", JSONObject().apply { put("key", "") })
+          put("postgres_changes", JSONArray().apply {
+            put(JSONObject().apply {
+              put("event", "INSERT")
+              put("schema", "public")
+              put("table", "notifications")
+            })
+          })
+        })
+      })
+    }
+    ws.send(notificationsJoinMsg.toString())
+
+    _channelStatuses.value = linkedMapOf(
+      productsTable to "JOINING",
+      categoriesTable to "JOINING",
+      "orders" to "JOINING",
+      "notifications" to "JOINING",
+      "product_reviews" to "JOINING",
+      "customer_profiles" to "JOINING"
+    )
+
+    // Join shared Website-to-Android channels only (Android-only modules live on Firebase Firestore)
+    ws.send(buildJoinMessage("product_reviews", "*"))
+    ws.send(buildJoinMessage("customer_profiles", "*"))
+
+    Log.d(TAG, "Sent join subscriptions for Website-synced Supabase tables: '$productsTable', '$categoriesTable', 'orders', 'notifications', 'product_reviews', 'customer_profiles'")
+  }
+
+  private fun buildJoinMessage(table: String, eventFilter: String = "*"): String {
+    return JSONObject().apply {
+      put("topic", "realtime:public:$table")
+      put("event", "phx_join")
+      put("ref", refCounter.getAndIncrement().toString())
+      put("payload", JSONObject().apply {
+        put("config", JSONObject().apply {
+          put("broadcast", JSONObject().apply { put("self", false) })
+          put("presence", JSONObject().apply { put("key", "") })
+          put("postgres_changes", JSONArray().apply {
+            put(JSONObject().apply {
+              put("event", eventFilter)
+              put("schema", "public")
+              put("table", table)
+            })
+          })
+        })
+      })
+    }.toString()
   }
 
   private fun startHeartbeat() {
@@ -249,6 +326,22 @@ class SupabaseRealtimeManager(
       val event = obj.optString("event")
       val topic = obj.optString("topic")
 
+      if (event == "phx_reply" && topic.startsWith("realtime:public:")) {
+        val table = topic.removePrefix("realtime:public:")
+        val payload = obj.optJSONObject("payload")
+        val status = payload?.optString("status").orEmpty()
+        val label = if (status.equals("ok", ignoreCase = true)) {
+          "SUBSCRIBED"
+        } else {
+          val reason = payload?.optJSONObject("response")?.optString("reason")
+            ?.ifBlank { payload.opt("response")?.toString().orEmpty() }
+            .orEmpty()
+          "ERROR${if (reason.isNotBlank()) ": $reason" else ""}"
+        }
+        _channelStatuses.value = _channelStatuses.value.toMutableMap().apply { put(table, label) }
+        return
+      }
+
       if (event == "postgres_changes") {
         val payload = obj.optJSONObject("payload") ?: return
         val data = payload.optJSONObject("data") ?: return
@@ -257,22 +350,71 @@ class SupabaseRealtimeManager(
         val oldRecord = data.optJSONObject("old_record")
 
         Log.d(TAG, "Realtime Postgres Event received: $eventType on $topic")
+        val tableName = topic.removePrefix("realtime:public:").lowercase()
 
-        if (topic.contains("categories")) {
-          listener?.onCategoryChanged()
-          return
-        }
-
-        if (topic.contains("orders")) {
-          val orderNumber = when {
-            record?.has("order_number") == true -> record.optString("order_number")
-            oldRecord?.has("order_number") == true -> oldRecord.optString("order_number")
-            record?.has("id") == true -> record.optString("id")
-            else -> ""
+        when (tableName) {
+          "categories", "category" -> {
+            listener?.onCategoryChanged()
+            return
           }
-          Log.d(TAG, "Realtime order event on orders table for orderNumber='$orderNumber'")
-          listener?.onOrderUpserted(orderNumber)
-          return
+          "banners", "home_banners" -> {
+            listener?.onBannerChanged()
+            return
+          }
+          "coupons" -> {
+            listener?.onCouponChanged()
+            return
+          }
+          "store_settings", "app_settings" -> {
+            listener?.onSettingsChanged()
+            return
+          }
+          "notifications" -> {
+            if (eventType == "INSERT" && record != null) {
+              val remoteNotif = client.parseNotificationFromJson(record)
+              if (remoteNotif != null) {
+                Log.d(TAG, "Realtime notification event received: id=${remoteNotif.id}, type=${remoteNotif.type}")
+                listener?.onNotificationReceived(remoteNotif)
+              }
+            }
+            return
+          }
+          "flash_sales" -> {
+            Log.d(TAG, "Realtime flash_sales event ($eventType) received")
+            listener?.onFlashSaleChanged()
+            return
+          }
+          "return_exchange_requests" -> {
+            listener?.onReturnExchangeChanged()
+            return
+          }
+          "account_deletion_requests" -> {
+            listener?.onAccountDeletionChanged()
+            return
+          }
+          "product_reviews" -> {
+            listener?.onReviewChanged()
+            return
+          }
+          "customer_profiles" -> {
+            listener?.onCustomerProfileChanged()
+            return
+          }
+          "orders" -> {
+            val orderNumber = when {
+              record?.has("order_number") == true -> record.optString("order_number")
+              oldRecord?.has("order_number") == true -> oldRecord.optString("order_number")
+              record?.has("id") == true -> record.optString("id")
+              else -> ""
+            }
+            Log.d(TAG, "Realtime order event ($eventType) on orders table for orderNumber='$orderNumber'")
+            if (eventType == "DELETE") {
+              listener?.onOrderDeleted(orderNumber)
+            } else {
+              listener?.onOrderUpserted(orderNumber)
+            }
+            return
+          }
         }
 
         when (eventType) {

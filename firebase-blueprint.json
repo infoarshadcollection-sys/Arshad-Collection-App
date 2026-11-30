@@ -1,0 +1,183 @@
+{
+  "entities": {
+    "FlashSale": {
+      "title": "FlashSale",
+      "description": "Android-only promotional flash sale campaign with nested discounted item prices.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Campaign title (1-120 chars)" },
+        "startTimeMs": { "type": "number", "description": "Epoch millis when campaign starts" },
+        "endTimeMs": { "type": "number", "description": "Epoch millis when campaign ends (> startTimeMs)" },
+        "isManuallyActive": { "type": "boolean", "description": "Admin manual pause/active switch" },
+        "items": {
+          "type": "array",
+          "description": "Discounted product entries inside this campaign",
+          "items": { "type": "object" }
+        },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last modification timestamp" }
+      },
+      "required": ["title", "startTimeMs", "endTimeMs", "isManuallyActive", "items", "createdAt", "updatedAt"]
+    },
+    "HomeBanner": {
+      "title": "HomeBanner",
+      "description": "Android-only homepage promotional carousel banner.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Banner headline" },
+        "subtitle": { "type": "string", "description": "Banner subtitle" },
+        "buttonText": { "type": "string", "description": "CTA button label" },
+        "targetCategory": { "type": "string", "description": "Destination category slug/id" },
+        "imageResName": { "type": "string", "description": "Remote image URL or bundled drawable key" },
+        "sortOrder": { "type": "integer", "description": "Display sort order >= 0" },
+        "isActive": { "type": "boolean", "description": "Visibility flag" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subtitle", "buttonText", "targetCategory", "imageResName", "sortOrder", "isActive", "createdAt", "updatedAt"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Android Admin Discount Coupon keyed by uppercase coupon code (distinct from Supabase Spin & Win coupons).",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "description": "Uppercase coupon code matching document ID" },
+        "discountType": { "type": "string", "enum": ["PERCENTAGE", "FIXED"] },
+        "discountValue": { "type": "number" },
+        "minOrderAmount": { "type": "number" },
+        "maxDiscount": { "type": "number" },
+        "expiryDate": { "type": "string" },
+        "usageLimit": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "discountType", "discountValue", "minOrderAmount", "maxDiscount", "expiryDate", "usageLimit", "isActive", "createdAt", "updatedAt"]
+    },
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "Singleton Android store, shipping, and payment configuration document.",
+      "type": "object",
+      "properties": {
+        "whatsappNumber": { "type": "string" },
+        "supportEmail": { "type": "string" },
+        "currencySymbol": { "type": "string" },
+        "defaultDeliveryFee": { "type": "number" },
+        "freeDeliveryThreshold": { "type": "number" },
+        "isFreeDeliveryEnabled": { "type": "boolean" },
+        "freeDeliveryProgressMessage": { "type": "string" },
+        "freeDeliveryUnlockedMessage": { "type": "string" },
+        "isMaintenanceMode": { "type": "boolean" },
+        "aboutText": { "type": "string" },
+        "tagline": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "storeLocation": { "type": "string" },
+        "websiteUrl": { "type": "string" },
+        "isCodEnabled": { "type": "boolean" },
+        "isBankTransferEnabled": { "type": "boolean" },
+        "isJazzCashEnabled": { "type": "boolean" },
+        "isEasyPaisaEnabled": { "type": "boolean" },
+        "bankName": { "type": "string" },
+        "bankAccountTitle": { "type": "string" },
+        "bankAccountNumber": { "type": "string" },
+        "bankIban": { "type": "string" },
+        "jazzCashNumber": { "type": "string" },
+        "jazzCashAccountTitle": { "type": "string" },
+        "easyPaisaNumber": { "type": "string" },
+        "easyPaisaAccountTitle": { "type": "string" },
+        "paymentInstructions": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "whatsappNumber", "supportEmail", "currencySymbol", "defaultDeliveryFee",
+        "freeDeliveryThreshold", "isFreeDeliveryEnabled", "freeDeliveryProgressMessage",
+        "freeDeliveryUnlockedMessage", "isMaintenanceMode", "aboutText", "tagline",
+        "ownerName", "storeLocation", "websiteUrl", "isCodEnabled", "isBankTransferEnabled",
+        "isJazzCashEnabled", "isEasyPaisaEnabled", "bankName", "bankAccountTitle",
+        "bankAccountNumber", "bankIban", "jazzCashNumber", "jazzCashAccountTitle",
+        "easyPaisaNumber", "easyPaisaAccountTitle", "paymentInstructions", "updatedAt"
+      ]
+    },
+    "ReturnExchangeRequest": {
+      "title": "ReturnExchangeRequest",
+      "description": "Customer-submitted Return & Exchange request containing customer contact PII.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "orderNumber": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerPhone": { "type": "string" },
+        "customerEmail": { "type": "string" },
+        "requestType": { "type": "string", "enum": ["RETURN", "EXCHANGE"] },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "COMPLETED"] },
+        "adminNotes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "orderNumber", "customerName", "customerPhone", "customerEmail",
+        "requestType", "reason", "details", "status", "adminNotes", "createdAt", "updatedAt"
+      ]
+    },
+    "AccountDeletionRequest": {
+      "title": "AccountDeletionRequest",
+      "description": "Customer account deletion review request.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "username": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING_REVIEW", "APPROVED", "COMPLETED", "REJECTED"] },
+        "adminNotes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userEmail", "username", "reason", "status", "adminNotes", "createdAt", "updatedAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Server-managed admin allowlist doc paired with custom claim isAdmin.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "role": { "type": "string" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["email", "role", "active"]
+    }
+  },
+  "firestore": {
+    "/flash_sales/{saleId}": {
+      "schema": { "$ref": "#/entities/FlashSale" },
+      "description": "Android-only flash sale campaigns (public read, admin write)."
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/HomeBanner" },
+      "description": "Android-only homepage banners (public read, admin write)."
+    },
+    "/coupons/{couponCode}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Android-only admin discount coupons keyed by uppercase code (get active by code, admin list & write)."
+    },
+    "/app_settings/{docId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Singleton Android store settings at store_config (public read, admin write)."
+    },
+    "/return_exchange_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/ReturnExchangeRequest" },
+      "description": "Customer-owned return & exchange requests (owner read/create, admin full review)."
+    },
+    "/account_deletion_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/AccountDeletionRequest" },
+      "description": "Customer-owned account deletion requests (owner read/create, admin full review)."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Read-only admin membership marker doc."
+    }
+  }
+}

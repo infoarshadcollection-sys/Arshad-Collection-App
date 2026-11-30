@@ -21,6 +21,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.firebase.FirebaseAuthBridgeState
 import com.example.data.model.AccountDeletionRequest
 import com.example.data.model.CustomerOrder
 import com.example.data.model.ReturnExchangeRequest
@@ -42,6 +43,8 @@ fun ReturnExchangePolicyDialog(
   customerDefaultName: String,
   customerDefaultPhone: String,
   customerDefaultEmail: String,
+  firebaseAuthState: FirebaseAuthBridgeState = FirebaseAuthBridgeState.SignedOut,
+  onFirebaseAuthCompleted: (() -> Unit)? = null,
   onDismiss: () -> Unit,
   onSubmitRequest: (
     orderNumber: String,
@@ -50,7 +53,9 @@ fun ReturnExchangePolicyDialog(
     customerEmail: String,
     requestType: String,
     reason: String,
-    details: String
+    details: String,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
   ) -> Unit
 ) {
   var selectedTab by remember { mutableStateOf(0) } // 0: Policy, 1: Submit Request, 2: My Requests
@@ -65,6 +70,7 @@ fun ReturnExchangePolicyDialog(
   var selectedReason by remember { mutableStateOf("Damaged / Defective Item Received") }
   var customDetails by remember { mutableStateOf("") }
   var submissionSuccess by remember { mutableStateOf(false) }
+  var isSubmitting by remember { mutableStateOf(false) }
   var formError by remember { mutableStateOf<String?>(null) }
 
   val reasonsList = listOf(
@@ -242,6 +248,21 @@ fun ReturnExchangePolicyDialog(
                   )
                 }
 
+                if (onFirebaseAuthCompleted != null) {
+                  item {
+                    FirebaseGoogleAuthBanner(
+                      firebaseAuthState = firebaseAuthState,
+                      requireAdminPrivileges = false,
+                      onAuthCompleted = {
+                        formError = null
+                        onFirebaseAuthCompleted()
+                      },
+                      buttonTestTag = "return_dialog_google_auth_button",
+                      compact = true
+                    )
+                  }
+                }
+
                 // Request Type Selector (Exchange vs Return)
                 item {
                   Row(
@@ -408,6 +429,7 @@ fun ReturnExchangePolicyDialog(
                         return@Button
                       }
                       formError = null
+                      isSubmitting = true
                       onSubmitRequest(
                         finalOrderNumber,
                         customerName,
@@ -415,10 +437,18 @@ fun ReturnExchangePolicyDialog(
                         customerEmail,
                         requestType,
                         selectedReason,
-                        customDetails
+                        customDetails,
+                        {
+                          isSubmitting = false
+                          submissionSuccess = true
+                        },
+                        { err ->
+                          isSubmitting = false
+                          formError = err.ifBlank { "Failed to submit request. Please try again." }
+                        }
                       )
-                      submissionSuccess = true
                     },
+                    enabled = !isSubmitting,
                     modifier = Modifier
                       .fillMaxWidth()
                       .height(48.dp),
@@ -428,9 +458,19 @@ fun ReturnExchangePolicyDialog(
                     ),
                     shape = RoundedCornerShape(8.dp)
                   ) {
-                    Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Submit Request for Review", fontWeight = FontWeight.Bold)
+                    if (isSubmitting) {
+                      CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = BlackMain,
+                        strokeWidth = 2.dp
+                      )
+                      Spacer(modifier = Modifier.width(8.dp))
+                      Text("Submitting...", fontWeight = FontWeight.Bold)
+                    } else {
+                      Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                      Spacer(modifier = Modifier.width(8.dp))
+                      Text("Submit Request for Review", fontWeight = FontWeight.Bold)
+                    }
                   }
                 }
               }
@@ -668,6 +708,8 @@ fun PrivacyPolicyDialog(
 @Composable
 fun AccountDeletionDialog(
   userEmail: String,
+  firebaseAuthState: FirebaseAuthBridgeState = FirebaseAuthBridgeState.SignedOut,
+  onFirebaseAuthCompleted: (() -> Unit)? = null,
   onDismiss: () -> Unit,
   onConfirmDeletion: (reason: String) -> Unit
 ) {
@@ -708,6 +750,16 @@ fun AccountDeletionDialog(
             Text("• Your deletion request will be submitted to the Arshad Collection management team with status 'Pending Review'.", color = TextSecondaryDark, fontSize = 11.sp)
             Text("• Statutory Retention: Completed order receipts and tax audit ledgers are archived as required by commercial law.", color = TextMutedDark, fontSize = 10.sp)
           }
+        }
+
+        if (onFirebaseAuthCompleted != null) {
+          FirebaseGoogleAuthBanner(
+            firebaseAuthState = firebaseAuthState,
+            requireAdminPrivileges = false,
+            onAuthCompleted = onFirebaseAuthCompleted,
+            buttonTestTag = "deletion_dialog_google_auth_button",
+            compact = true
+          )
         }
 
         OutlinedTextField(

@@ -14,6 +14,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,6 +36,7 @@ import com.example.data.model.*
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ShopViewModel
+import com.example.util.CourierTrackingUtils
 import com.example.util.CurrencyFormatter
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -50,10 +53,17 @@ fun AdminDashboardScreen(
   val allProducts by viewModel.allProductsAdmin.collectAsState()
   val allOrders by viewModel.customerOrders.collectAsState()
   val allCategories by viewModel.categoriesAdmin.collectAsState()
+  val allBanners by viewModel.bannersAdmin.collectAsState()
   val allCoupons by viewModel.repository.allCouponsAdmin.collectAsState(emptyList())
   val appSettings by viewModel.appSettings.collectAsState()
   val allReturnRequests by viewModel.allReturnRequests.collectAsState()
   val allDeletionRequests by viewModel.allDeletionRequests.collectAsState()
+  val allFlashSales by viewModel.allFlashSales.collectAsState()
+  val flashSaleNowMs by viewModel.flashSaleNowMs.collectAsState()
+  val allCustomers by viewModel.adminCustomers.collectAsState()
+  val adminFeedback by viewModel.adminFeedbackMessage.collectAsState()
+  val adminError by viewModel.adminErrorMessage.collectAsState()
+  val firebaseAuthState by viewModel.firebaseAuthState.collectAsState()
 
   if (!isAdmin) {
     Box(
@@ -102,25 +112,31 @@ fun AdminDashboardScreen(
   val lowStockCount = remember(allProducts) { allProducts.count { it.isLowStock || !it.isInStock } }
   val pendingReturnsCount = remember(allReturnRequests) { allReturnRequests.count { it.status == "PENDING" } }
   val pendingDeletionsCount = remember(allDeletionRequests) { allDeletionRequests.count { it.status == "PENDING_REVIEW" } }
-
-  val allCouriers by viewModel.allCouriers.collectAsState()
+  val activeFlashSalesCount = remember(allFlashSales, flashSaleNowMs) {
+    allFlashSales.count { it.statusAt(flashSaleNowMs) == com.example.data.model.FlashSaleStatus.ACTIVE }
+  }
 
   var showAddProductDialog by remember { mutableStateOf(false) }
   var productToEdit by remember { mutableStateOf<Product?>(null) }
   var showAddCategoryDialog by remember { mutableStateOf(false) }
   var categoryToEdit by remember { mutableStateOf<Category?>(null) }
+  var showAddBannerDialog by remember { mutableStateOf(false) }
+  var bannerToEdit by remember { mutableStateOf<HomeBanner?>(null) }
   var showAddCouponDialog by remember { mutableStateOf(false) }
+  var couponToEdit by remember { mutableStateOf<Coupon?>(null) }
 
-  val adminSections = remember(pendingOrdersCount, pendingReturnsCount, pendingDeletionsCount, lowStockCount) {
+  val adminSections = remember(pendingOrdersCount, pendingReturnsCount, pendingDeletionsCount, lowStockCount, activeFlashSalesCount, allBanners.size, allCustomers.size) {
     listOf(
       AdminNavSection(0, "Overview", Icons.Default.Dashboard, "CORE"),
       AdminNavSection(1, "Products", Icons.Default.Inventory2, "CORE"),
       AdminNavSection(2, "Categories", Icons.Default.Category, "CORE"),
-      AdminNavSection(3, "Orders & Tracking", Icons.Default.LocalShipping, "LOGISTICS", pendingOrdersCount, OrangeWarning),
-      AdminNavSection(4, "Courier Partners", Icons.Default.AirportShuttle, "LOGISTICS"),
+      AdminNavSection(14, "Customers", Icons.Default.People, "CORE", allCustomers.size, GoldPrimary),
+      AdminNavSection(3, "Orders", Icons.Default.ShoppingBag, "LOGISTICS", pendingOrdersCount, OrangeWarning),
       AdminNavSection(5, "Returns & Exchanges", Icons.Outlined.AssignmentReturn, "LOGISTICS", pendingReturnsCount, OrangeWarning),
       AdminNavSection(6, "Account Deletions", Icons.Outlined.DeleteSweep, "LOGISTICS", pendingDeletionsCount, RedDiscount),
       AdminNavSection(7, "Inventory", Icons.Default.Warehouse, "INVENTORY", lowStockCount, RedDiscount),
+      AdminNavSection(4, "Flash Sales", Icons.Default.FlashOn, "MARKETING", activeFlashSalesCount, GoldPrimary),
+      AdminNavSection(13, "Banners", Icons.Default.ViewCarousel, "MARKETING", allBanners.count { it.isActive }, GoldPrimary),
       AdminNavSection(8, "Coupons", Icons.Default.ConfirmationNumber, "MARKETING"),
       AdminNavSection(12, "Notifications", Icons.Default.Campaign, "MARKETING"),
       AdminNavSection(9, "Supabase Cloud", Icons.Default.CloudDone, "SYSTEM"),
@@ -160,6 +176,26 @@ fun AdminDashboardScreen(
             onExitAdmin = onExitAdmin
           )
 
+          AdminFeedbackBanner(
+            feedbackMessage = adminFeedback,
+            errorMessage = adminError,
+            onDismiss = { viewModel.clearAdminFeedback() },
+            onRetryAutoHeal = { viewModel.runAutomaticSelfHealingSync() },
+            onOpenSupabase = { viewModel.adminSelectedTab.value = 9 }
+          )
+
+          if (adminTab in setOf(4, 5, 6, 8, 10, 13)) {
+            FirebaseGoogleAuthBanner(
+              firebaseAuthState = firebaseAuthState,
+              requireAdminPrivileges = true,
+              onAuthCompleted = { viewModel.onFirebaseGoogleAuthCompleted() },
+              onSignOutFirebase = { viewModel.signOutFirebaseGoogle() },
+              buttonTestTag = "admin_desktop_google_firebase_auth_button",
+              compact = true,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+          }
+
           Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AdminTabContent(
               adminTab = adminTab,
@@ -173,16 +209,22 @@ fun AdminDashboardScreen(
               pendingReturnsCount = pendingReturnsCount,
               pendingDeletionsCount = pendingDeletionsCount,
               allCategories = allCategories,
+              allBanners = allBanners,
               allCoupons = allCoupons,
-              allCouriers = allCouriers,
               allReturnRequests = allReturnRequests,
               allDeletionRequests = allDeletionRequests,
+              allFlashSales = allFlashSales,
+              flashSaleNowMs = flashSaleNowMs,
+              allCustomers = allCustomers,
               appSettings = appSettings,
               onAddProduct = { showAddProductDialog = true },
               onEditProduct = { productToEdit = it },
               onAddCategory = { showAddCategoryDialog = true },
               onEditCategory = { categoryToEdit = it },
-              onAddCoupon = { showAddCouponDialog = true }
+              onAddBanner = { showAddBannerDialog = true },
+              onEditBanner = { bannerToEdit = it },
+              onAddCoupon = { showAddCouponDialog = true },
+              onEditCoupon = { couponToEdit = it }
             )
           }
         }
@@ -322,6 +364,26 @@ fun AdminDashboardScreen(
 
             Divider(color = BlackDivider)
 
+            AdminFeedbackBanner(
+              feedbackMessage = adminFeedback,
+              errorMessage = adminError,
+              onDismiss = { viewModel.clearAdminFeedback() },
+              onRetryAutoHeal = { viewModel.runAutomaticSelfHealingSync() },
+              onOpenSupabase = { viewModel.adminSelectedTab.value = 9 }
+            )
+
+            if (adminTab in setOf(4, 5, 6, 8, 10, 13)) {
+              FirebaseGoogleAuthBanner(
+                firebaseAuthState = firebaseAuthState,
+                requireAdminPrivileges = true,
+                onAuthCompleted = { viewModel.onFirebaseGoogleAuthCompleted() },
+                onSignOutFirebase = { viewModel.signOutFirebaseGoogle() },
+                buttonTestTag = "admin_mobile_google_firebase_auth_button",
+                compact = true,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+              )
+            }
+
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
               AdminTabContent(
                 adminTab = adminTab,
@@ -335,16 +397,22 @@ fun AdminDashboardScreen(
                 pendingReturnsCount = pendingReturnsCount,
                 pendingDeletionsCount = pendingDeletionsCount,
                 allCategories = allCategories,
+                allBanners = allBanners,
                 allCoupons = allCoupons,
-                allCouriers = allCouriers,
                 allReturnRequests = allReturnRequests,
                 allDeletionRequests = allDeletionRequests,
+                allFlashSales = allFlashSales,
+                flashSaleNowMs = flashSaleNowMs,
+                allCustomers = allCustomers,
                 appSettings = appSettings,
                 onAddProduct = { showAddProductDialog = true },
                 onEditProduct = { productToEdit = it },
                 onAddCategory = { showAddCategoryDialog = true },
                 onEditCategory = { categoryToEdit = it },
-                onAddCoupon = { showAddCouponDialog = true }
+                onAddBanner = { showAddBannerDialog = true },
+                onEditBanner = { bannerToEdit = it },
+                onAddCoupon = { showAddCouponDialog = true },
+                onEditCoupon = { couponToEdit = it }
               )
             }
           }
@@ -407,13 +475,46 @@ fun AdminDashboardScreen(
     )
   }
 
-  // Add Coupon Dialog
-  if (showAddCouponDialog) {
-    AddCouponDialog(
-      onDismiss = { showAddCouponDialog = false },
-      onSave = { newCpn ->
-        viewModel.adminSaveCoupon(newCpn)
+  // Add Banner Dialog
+  if (showAddBannerDialog) {
+    BannerFormDialog(
+      initialBanner = null,
+      categories = allCategories,
+      viewModel = viewModel,
+      onDismiss = { showAddBannerDialog = false },
+      onSave = { newBanner ->
+        viewModel.adminSaveBanner(newBanner)
+        showAddBannerDialog = false
+      }
+    )
+  }
+
+  // Edit Banner Dialog
+  bannerToEdit?.let { banner ->
+    BannerFormDialog(
+      initialBanner = banner,
+      categories = allCategories,
+      viewModel = viewModel,
+      onDismiss = { bannerToEdit = null },
+      onSave = { updatedBanner ->
+        viewModel.adminSaveBanner(updatedBanner)
+        bannerToEdit = null
+      }
+    )
+  }
+
+  // Create / Edit Coupon Dialog
+  if (showAddCouponDialog || couponToEdit != null) {
+    EnhancedCouponDialog(
+      initialCoupon = couponToEdit,
+      onDismiss = {
         showAddCouponDialog = false
+        couponToEdit = null
+      },
+      onSave = { savedCpn ->
+        viewModel.adminSaveCoupon(savedCpn)
+        showAddCouponDialog = false
+        couponToEdit = null
       }
     )
   }
@@ -684,6 +785,101 @@ fun AdminDrawerContent(
 }
 
 @Composable
+fun AdminFeedbackBanner(
+  feedbackMessage: String?,
+  errorMessage: String?,
+  onDismiss: () -> Unit,
+  onRetryAutoHeal: () -> Unit = {},
+  onOpenSupabase: () -> Unit = {}
+) {
+  if (feedbackMessage == null && errorMessage == null) return
+  val isError = errorMessage != null
+  val bg = if (isError) Color(0xFF331515) else Color(0xFF132B1B)
+  val border = if (isError) RedDiscount.copy(alpha = 0.6f) else GreenStock.copy(alpha = 0.6f)
+  val textColor = if (isError) Color(0xFFFFB4AB) else Color(0xFF8CF49C)
+  val message = errorMessage ?: feedbackMessage.orEmpty()
+  val isBackendRecoveryIssue = isError && (
+    message.contains("PGRST205", ignoreCase = true) ||
+      message.contains("PGRST204", ignoreCase = true) ||
+      message.contains("42501", ignoreCase = true) ||
+      message.contains("schema cache", ignoreCase = true) ||
+      message.contains("auto-recovery", ignoreCase = true)
+    )
+
+  Surface(
+    color = bg,
+    shape = RoundedCornerShape(8.dp),
+    border = BorderStroke(1.dp, border),
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp, vertical = 6.dp)
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        Icon(
+          imageVector = if (isError) Icons.Default.ErrorOutline else Icons.Default.CloudDone,
+          contentDescription = null,
+          tint = if (isError) RedDiscount else GreenStock,
+          modifier = Modifier.size(18.dp)
+        )
+        Text(
+          text = message,
+          color = textColor,
+          fontSize = 12.sp,
+          fontWeight = FontWeight.Medium,
+          modifier = Modifier.weight(1f)
+        )
+        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+          Icon(
+            imageVector = Icons.Default.Close,
+            contentDescription = "Dismiss notification",
+            tint = textColor,
+            modifier = Modifier.size(16.dp)
+          )
+        }
+      }
+      if (isBackendRecoveryIssue) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Button(
+            onClick = onRetryAutoHeal,
+            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain),
+            shape = RoundedCornerShape(6.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.height(32.dp)
+          ) {
+            Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(13.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Retry Auto-Heal", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+          }
+          OutlinedButton(
+            onClick = onOpenSupabase,
+            shape = RoundedCornerShape(6.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.6f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldPrimary),
+            modifier = Modifier.height(32.dp)
+          ) {
+            Text("Cloud Diagnostics", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
 fun AdminTabContent(
   adminTab: Int,
   viewModel: ShopViewModel,
@@ -696,17 +892,24 @@ fun AdminTabContent(
   pendingReturnsCount: Int,
   pendingDeletionsCount: Int,
   allCategories: List<Category>,
+  allBanners: List<HomeBanner>,
   allCoupons: List<Coupon>,
-  allCouriers: List<com.example.data.model.CourierCompany>,
   allReturnRequests: List<ReturnExchangeRequest>,
   allDeletionRequests: List<AccountDeletionRequest>,
+  allFlashSales: List<com.example.data.model.FlashSale>,
+  flashSaleNowMs: Long,
+  allCustomers: List<CustomerProfileSummary>,
   appSettings: AppSettings,
   onAddProduct: () -> Unit,
   onEditProduct: (Product) -> Unit,
   onAddCategory: () -> Unit,
   onEditCategory: (Category) -> Unit,
-  onAddCoupon: () -> Unit
+  onAddBanner: () -> Unit,
+  onEditBanner: (HomeBanner) -> Unit,
+  onAddCoupon: () -> Unit,
+  onEditCoupon: (Coupon) -> Unit
 ) {
+  var selectedCustomerOrderForInvoice by remember { mutableStateOf<CustomerOrder?>(null) }
   when (adminTab) {
     0 -> AdminOverviewView(
       totalRevenue = totalRevenue,
@@ -734,9 +937,15 @@ fun AdminTabContent(
     )
     3 -> AdminOrdersView(
       orders = allOrders,
-      couriers = allCouriers,
-      onUpdateShipmentDetails = { id, st, cr, trk, loc, nextDest, locDetails, notes, estDate, cps ->
-        viewModel.adminUpdateOrderShipmentDetails(id, st, cr, trk, loc, nextDest, locDetails, notes, estDate, cps)
+      onSaveCourierDetails = { orderId, courier, trackingNumber, trackingUrl, newStatus, onSaved ->
+        viewModel.adminUpdateOrderCourierDetails(
+          orderId = orderId,
+          courier = courier,
+          trackingNumber = trackingNumber,
+          trackingUrl = trackingUrl,
+          orderStatus = newStatus,
+          onSuccess = onSaved
+        )
       },
       onEditOrder = { updatedOrder, logNote ->
         viewModel.adminUpdateFullOrder(updatedOrder, logNote)
@@ -751,10 +960,20 @@ fun AdminTabContent(
         viewModel.syncLiveOrders(onDone)
       }
     )
-    4 -> AdminCouriersView(
-      couriers = allCouriers,
-      onSaveCourier = { viewModel.adminSaveCourier(it) },
-      onDeleteCourier = { viewModel.adminDeleteCourier(it) }
+    4 -> AdminFlashSalesView(
+      flashSales = allFlashSales,
+      allProducts = allProducts,
+      allCategories = allCategories,
+      nowMs = flashSaleNowMs,
+      onSaveFlashSale = { sale, onSuccess, onError ->
+        viewModel.adminSaveFlashSale(sale, onSuccess, onError)
+      },
+      onToggleActive = { sale, active ->
+        viewModel.adminToggleFlashSaleActive(sale, active)
+      },
+      onDeleteFlashSale = { sale ->
+        viewModel.adminDeleteFlashSale(sale)
+      }
     )
     5 -> AdminReturnRequestsView(
       requests = allReturnRequests,
@@ -778,6 +997,8 @@ fun AdminTabContent(
     8 -> AdminCouponsView(
       coupons = allCoupons,
       onAddCoupon = onAddCoupon,
+      onEditCoupon = onEditCoupon,
+      onToggleCouponActive = { coupon, active -> viewModel.adminToggleCouponActive(coupon, active) },
       onDeleteCoupon = { viewModel.adminDeleteCoupon(it) }
     )
     9 -> AdminSupabaseView(
@@ -793,6 +1014,27 @@ fun AdminTabContent(
     )
     12 -> AdminNotificationsView(
       viewModel = viewModel
+    )
+    13 -> AdminBannersView(
+      banners = allBanners,
+      onAddBanner = onAddBanner,
+      onEditBanner = onEditBanner,
+      onToggleBannerActive = { banner, active ->
+        viewModel.adminSaveBanner(banner.copy(isActive = active))
+      },
+      onDeleteBanner = { id -> viewModel.adminDeleteBanner(id) }
+    )
+    14 -> AdminCustomersView(
+      customers = allCustomers,
+      orders = allOrders,
+      onViewOrderInvoice = { ord -> selectedCustomerOrderForInvoice = ord }
+    )
+  }
+
+  selectedCustomerOrderForInvoice?.let { ord ->
+    OrderInvoiceDialog(
+      order = ord,
+      onDismiss = { selectedCustomerOrderForInvoice = null }
     )
   }
 }
@@ -867,26 +1109,14 @@ fun AdminOverviewView(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Text("Quick Operations", fontWeight = FontWeight.Bold, color = GoldPrimary, fontSize = 14.sp)
           Button(
-            onClick = { onTabSelect(3) }, // Orders & Tracking tab
+            onClick = { onTabSelect(3) }, // Orders tab
             colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain),
             modifier = Modifier.fillMaxWidth().height(42.dp),
             shape = RoundedCornerShape(8.dp)
           ) {
-            Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(Icons.Default.ShoppingBag, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Process Pending Orders ($pendingCount)", fontWeight = FontWeight.Bold)
-          }
-
-          OutlinedButton(
-            onClick = { onTabSelect(4) }, // Courier Partners tab
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldLight),
-            border = androidx.compose.foundation.BorderStroke(1.dp, GoldLight),
-            modifier = Modifier.fillMaxWidth().height(42.dp),
-            shape = RoundedCornerShape(8.dp)
-          ) {
-            Icon(Icons.Default.AirportShuttle, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Courier Partners & Tracking Integrations", fontWeight = FontWeight.Bold)
+            Text("Manage Orders ($pendingCount Pending)", fontWeight = FontWeight.Bold)
           }
 
           OutlinedButton(
@@ -923,6 +1153,18 @@ fun AdminOverviewView(
             ) {
               Text("Review Account Deletion Requests ($pendingDeletionsCount)", fontWeight = FontWeight.Bold)
             }
+          }
+
+          OutlinedButton(
+            onClick = { onTabSelect(4) }, // Flash Sales tab
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldPrimary),
+            border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary),
+            modifier = Modifier.fillMaxWidth().height(42.dp),
+            shape = RoundedCornerShape(8.dp)
+          ) {
+            Icon(Icons.Default.FlashOn, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Manage Flash Sales & Deals", fontWeight = FontWeight.Bold)
           }
 
           OutlinedButton(
@@ -1016,7 +1258,32 @@ fun AdminProductsView(
           }
 
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(product.name, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+              Text(
+                product.name,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+              Surface(
+                color = if (product.isActive) GreenStock.copy(alpha = 0.16f) else OrangeWarning.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(4.dp)
+              ) {
+                Text(
+                  text = if (product.isActive) "PUBLISHED" else "DRAFT",
+                  color = if (product.isActive) GreenStock else OrangeWarning,
+                  fontSize = 9.sp,
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+              }
+            }
             Text("SKU: ${product.sku} | Cat: ${product.categoryId} | Stock: ${product.stock}", color = TextSecondaryDark, fontSize = 11.sp)
             Text(CurrencyFormatter.format(product.currentPrice), fontWeight = FontWeight.Bold, color = GoldPrimary, fontSize = 12.sp)
           }
@@ -1206,8 +1473,26 @@ fun AdminCategoriesView(
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                   )
                 }
+                Surface(
+                  color = if (category.isActive) GreenStock.copy(alpha = 0.16f) else RedDiscount.copy(alpha = 0.16f),
+                  shape = RoundedCornerShape(4.dp)
+                ) {
+                  Text(
+                    if (category.isActive) "Active" else "Hidden",
+                    color = if (category.isActive) GreenStock else RedDiscount,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                  )
+                }
               }
             }
+
+            Switch(
+              checked = category.isActive,
+              onCheckedChange = { active -> viewModel.adminToggleCategoryActive(category, active) },
+              colors = SwitchDefaults.colors(checkedThumbColor = BlackMain, checkedTrackColor = GreenStock)
+            )
           }
 
           HorizontalDivider(color = BlackDivider)
@@ -1323,28 +1608,24 @@ fun AdminCategoriesView(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AdminOrdersView(
   orders: List<CustomerOrder>,
-  couriers: List<com.example.data.model.CourierCompany> = emptyList(),
-  onUpdateShipmentDetails: (
+  onSaveCourierDetails: (
     orderId: Long,
-    orderStatus: OrderStatus,
     courier: String,
     trackingNumber: String,
-    currentLocation: String,
-    nextDestination: String,
-    locationDetails: String,
-    shipmentNotes: String,
-    estimatedDeliveryDate: String,
-    checkpoints: List<com.example.data.model.ShipmentCheckpoint>
+    trackingUrl: String,
+    newStatus: OrderStatus?,
+    onSaved: (CustomerOrder) -> Unit
   ) -> Unit,
   onEditOrder: (CustomerOrder, String) -> Unit = { _, _ -> },
   onDeleteOrder: (CustomerOrder) -> Unit = {},
   onCleanTestOrders: (List<CustomerOrder>) -> Unit = {},
   onSyncLiveOrders: (((Boolean, String) -> Unit)?) -> Unit = {}
 ) {
-  var selectedOrderForTracking by remember { mutableStateOf<CustomerOrder?>(null) }
+  val context = LocalContext.current
   var selectedOrderForEdit by remember { mutableStateOf<CustomerOrder?>(null) }
   var selectedOrderForInvoice by remember { mutableStateOf<CustomerOrder?>(null) }
   var orderToDelete by remember { mutableStateOf<CustomerOrder?>(null) }
@@ -1373,15 +1654,12 @@ fun AdminOrdersView(
         ord.city.contains(query, ignoreCase = true) ||
         ord.courier.contains(query, ignoreCase = true) ||
         ord.trackingNumber.contains(query, ignoreCase = true) ||
-        ord.currentLocation.contains(query, ignoreCase = true) ||
-        ord.locationDetails.contains(query, ignoreCase = true) ||
         ord.orderSource.contains(query, ignoreCase = true)
 
       matchesStatus && matchesSource && matchesQuery
     }
   }
 
-  val totalRevenue = remember(orders) { orders.sumOf { it.total } }
   val pendingCount = remember(orders) { orders.count { it.orderStatus == OrderStatus.PENDING } }
   val inTransitCount = remember(orders) { orders.count { it.orderStatus == OrderStatus.SHIPPED || it.orderStatus == OrderStatus.IN_TRANSIT || it.orderStatus == OrderStatus.OUT_FOR_DELIVERY } }
   val deliveredCount = remember(orders) { orders.count { it.orderStatus == OrderStatus.DELIVERED } }
@@ -1399,8 +1677,8 @@ fun AdminOrdersView(
         verticalAlignment = Alignment.CenterVertically
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          Text("Orders & Advanced Courier Tracking (${orders.size})", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
-          Text("Edit orders, generate invoices, track checkpoints & manage COD", color = TextSecondaryDark, fontSize = 11.sp)
+          Text("Order Management (${orders.size})", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
+          Text("Manage orders, statuses, courier details & customer invoices", color = TextSecondaryDark, fontSize = 11.sp)
         }
 
         OutlinedButton(
@@ -1592,10 +1870,28 @@ fun AdminOrdersView(
       }
     } else {
       items(filteredOrders, key = { it.id }) { order ->
-        val branding = remember(order.courier) { com.example.util.CourierBrandingHelper.getBranding(order.courier) }
         val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
         val formattedDate = remember(order.createdAt) { dateFormatter.format(Date(order.createdAt)) }
         val isThisOrderTest = remember(order) { isTestOrder(order) }
+
+        var isCourierExpanded by remember(order.id) { mutableStateOf(false) }
+        val initialPreset = remember(order.id, order.courier) { CourierTrackingUtils.resolvePresetOption(order.courier) }
+        var selectedCourierPreset by remember(order.id, order.courier) { mutableStateOf(initialPreset) }
+        var customCourierName by remember(order.id, order.courier) {
+          mutableStateOf(if (initialPreset == "Other" && !order.courier.equals("Other", ignoreCase = true)) order.courier else "")
+        }
+        var trackingIdInput by remember(order.id, order.trackingNumber) { mutableStateOf(order.trackingNumber) }
+        var trackingUrlInput by remember(order.id, order.trackingUrl) {
+          mutableStateOf(
+            order.trackingUrl.ifBlank {
+              if (order.courier.isNotBlank()) CourierTrackingUtils.defaultTrackingUrlForPreset(initialPreset) else ""
+            }
+          )
+        }
+        var courierSaveFeedback by remember(order.id) { mutableStateOf<String?>(null) }
+
+        val savedTrackUrl = remember(order.trackingUrl) { CourierTrackingUtils.normalizeTrackingUrl(order.trackingUrl) }
+        val hasSavedTrackingUrl = remember(savedTrackUrl) { CourierTrackingUtils.isValidTrackingUrl(savedTrackUrl) }
 
         Card(
           modifier = Modifier.fillMaxWidth(),
@@ -1603,14 +1899,14 @@ fun AdminOrdersView(
           border = androidx.compose.foundation.BorderStroke(1.dp, if (isThisOrderTest) RedDiscount.copy(alpha = 0.5f) else BlackCardBorder)
         ) {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // Header Row: Order Number, Date, Total COD
+            // Header Row: Order ID, Status Badge, Source, Date, Total COD
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically
             ) {
-              Column {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                   Text(order.orderNumber, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 15.sp)
                   Surface(
                     color = when (order.orderStatus) {
@@ -1644,7 +1940,6 @@ fun AdminOrdersView(
                     )
                   }
 
-                  // Order Source Badge (Website vs Android App)
                   val isWebOrder = order.orderSource.contains("Web", ignoreCase = true)
                   Surface(
                     color = if (isWebOrder) Color(0xFF1E3A8A).copy(alpha = 0.4f) else GoldPrimary.copy(alpha = 0.15f),
@@ -1652,7 +1947,7 @@ fun AdminOrdersView(
                     border = androidx.compose.foundation.BorderStroke(1.dp, if (isWebOrder) Color(0xFF3B82F6) else GoldPrimary.copy(alpha = 0.6f))
                   ) {
                     Text(
-                      text = if (isWebOrder) "🌐 Website" else "📱 Android App",
+                      text = if (isWebOrder) "Website" else "App",
                       color = if (isWebOrder) Color(0xFF93C5FD) else GoldLight,
                       fontSize = 9.sp,
                       fontWeight = FontWeight.Bold,
@@ -1665,7 +1960,7 @@ fun AdminOrdersView(
                       color = RedDiscount.copy(alpha = 0.15f),
                       shape = RoundedCornerShape(4.dp)
                     ) {
-                      Text("TEST ORDER", color = RedDiscount, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                      Text("TEST", color = RedDiscount, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
                     }
                   }
                 }
@@ -1681,129 +1976,235 @@ fun AdminOrdersView(
 
             HorizontalDivider(color = BlackDivider)
 
-            // Courier & Route Timeline Box
+            // Ordered items preview
+            Text(
+              "${order.items.size} item(s): " + order.items.joinToString(", ") { "${it.productName} (x${it.quantity})" },
+              color = TextMutedDark,
+              fontSize = 11.sp,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis
+            )
+
+            // Simple Per-Order Courier Details Section (Requirement 4 & 5)
             Surface(
               color = BlackSurfaceVariant,
-              shape = RoundedCornerShape(8.dp),
+              shape = RoundedCornerShape(10.dp),
+              border = androidx.compose.foundation.BorderStroke(
+                1.dp,
+                if (isCourierExpanded) GoldPrimary.copy(alpha = 0.7f) else BlackCardBorder
+              ),
               modifier = Modifier.fillMaxWidth()
             ) {
-              Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
-                  modifier = Modifier.fillMaxWidth(),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { isCourierExpanded = !isCourierExpanded },
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically
                 ) {
                   Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(
-                      color = branding.badgeBgColor,
-                      shape = RoundedCornerShape(4.dp),
-                      modifier = Modifier.size(24.dp)
-                    ) {
-                      Box(contentAlignment = Alignment.Center) {
-                        Icon(branding.icon, contentDescription = null, tint = branding.brandColor, modifier = Modifier.size(14.dp))
-                      }
-                    }
-                    Text(order.courier.ifBlank { "TCS Express" }, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Icon(Icons.Default.LocalShipping, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(16.dp))
+                    Text("Courier Details", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                   }
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                      text = if (isCourierExpanded) "Hide" else if (order.courier.isNotBlank() || order.trackingNumber.isNotBlank()) "Edit" else "Add Courier",
+                      color = GoldLight,
+                      fontSize = 11.sp,
+                      fontWeight = FontWeight.SemiBold
+                    )
+                    Icon(
+                      imageVector = if (isCourierExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                      contentDescription = null,
+                      tint = GoldLight,
+                      modifier = Modifier.size(16.dp)
+                    )
+                  }
+                }
 
+                // Summary when courier details exist
+                if (order.courier.isNotBlank() || order.trackingNumber.isNotBlank() || hasSavedTrackingUrl) {
+                  Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (order.courier.isNotBlank()) {
+                      Text("Courier: ${order.courier}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (order.trackingNumber.isNotBlank()) {
+                      Text("Tracking ID: ${order.trackingNumber}", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (hasSavedTrackingUrl) {
+                      Text(
+                        text = "Website: $savedTrackUrl ↗",
+                        color = GoldPrimary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable { CourierTrackingUtils.openTrackingWebsite(context, savedTrackUrl) }
+                      )
+                    }
+                  }
+                } else if (!isCourierExpanded) {
                   Text(
-                    text = if (order.trackingNumber.isNotBlank()) "AWB: ${order.trackingNumber}" else "No AWB Generated",
-                    color = if (order.trackingNumber.isNotBlank()) GoldLight else TextMutedDark,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.sp
+                    "No courier details assigned yet. Tap 'Add Courier' to enter Courier Name, Tracking ID & Tracking Website URL.",
+                    color = TextMutedDark,
+                    fontSize = 10.sp
                   )
                 }
 
-                // Current Location & Destination
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text("Current Location", color = TextSecondaryDark, fontSize = 9.sp)
-                    Text(order.currentLocation.ifBlank { "${order.city} Delivery Center" }, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                  }
-                  Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Text("Next Destination", color = TextSecondaryDark, fontSize = 9.sp)
-                    Text(order.nextDestination.ifBlank { "Customer Doorstep" }, color = TextSecondaryDark, fontSize = 11.sp)
-                  }
-                }
+                if (isCourierExpanded) {
+                  HorizontalDivider(color = BlackDivider)
 
-                if (order.locationDetails.isNotBlank()) {
-                  Text("Division: ${order.locationDetails}", color = TextMutedDark, fontSize = 10.sp)
-                }
+                  Text("Courier Name", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                  FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                  ) {
+                    CourierTrackingUtils.COURIER_PRESETS.forEach { preset ->
+                      val isSelected = selectedCourierPreset == preset
+                      FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                          val prevDefault = CourierTrackingUtils.defaultTrackingUrlForPreset(selectedCourierPreset)
+                          selectedCourierPreset = preset
+                          val nextDefault = CourierTrackingUtils.defaultTrackingUrlForPreset(preset)
+                          if (trackingUrlInput.isBlank() || trackingUrlInput.trim() == prevDefault) {
+                            trackingUrlInput = nextDefault
+                          }
+                        },
+                        label = { Text(preset, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                        colors = FilterChipDefaults.filterChipColors(
+                          selectedContainerColor = GoldPrimary,
+                          selectedLabelColor = BlackMain,
+                          containerColor = BlackCard,
+                          labelColor = Color.White
+                        )
+                      )
+                    }
+                  }
 
-                if (order.shipmentNotes.isNotBlank()) {
-                  Text("Courier Notes: ${order.shipmentNotes}", color = GoldWarm, fontSize = 10.sp)
+                  if (selectedCourierPreset == "Other") {
+                    OutlinedTextField(
+                      value = customCourierName,
+                      onValueChange = { customCourierName = it },
+                      label = { Text("Custom Courier Name *", fontSize = 11.sp) },
+                      placeholder = { Text("e.g. M&P Express, Daewoo FastEx") },
+                      singleLine = true,
+                      modifier = Modifier.fillMaxWidth()
+                    )
+                  }
+
+                  OutlinedTextField(
+                    value = trackingIdInput,
+                    onValueChange = { trackingIdInput = it },
+                    label = { Text("Tracking ID / Consignment Number", fontSize = 11.sp) },
+                    placeholder = { Text("e.g. TCS-88192045") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                  )
+
+                  OutlinedTextField(
+                    value = trackingUrlInput,
+                    onValueChange = { trackingUrlInput = it },
+                    label = { Text("Courier Tracking Website URL", fontSize = 11.sp) },
+                    placeholder = { Text("https://www.tcsexpress.com/track/") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                  )
+
+                  if (courierSaveFeedback != null) {
+                    Text(courierSaveFeedback!!, color = GreenStock, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                  }
+
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                  ) {
+                    OutlinedButton(
+                      onClick = {
+                        val finalCourier = CourierTrackingUtils.resolveFinalCourierName(selectedCourierPreset, customCourierName)
+                        val cleanUrl = CourierTrackingUtils.normalizeTrackingUrl(trackingUrlInput)
+                        val targetStatus = if (order.orderStatus == OrderStatus.PENDING || order.orderStatus == OrderStatus.CONFIRMED || order.orderStatus == OrderStatus.PACKED) {
+                          OrderStatus.SHIPPED
+                        } else null
+                        onSaveCourierDetails(order.id, finalCourier, trackingIdInput.trim(), cleanUrl, targetStatus) {
+                          courierSaveFeedback = "Courier details saved for ${order.orderNumber}."
+                        }
+                      },
+                      colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldPrimary),
+                      border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary),
+                      modifier = Modifier.weight(0.9f).height(40.dp),
+                      shape = RoundedCornerShape(8.dp)
+                    ) {
+                      Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(14.dp))
+                      Spacer(modifier = Modifier.width(4.dp))
+                      Text("Save", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+
+                    Button(
+                      onClick = {
+                        val finalCourier = CourierTrackingUtils.resolveFinalCourierName(selectedCourierPreset, customCourierName)
+                        val cleanUrl = CourierTrackingUtils.normalizeTrackingUrl(trackingUrlInput)
+                        val targetStatus = if (order.orderStatus == OrderStatus.PENDING || order.orderStatus == OrderStatus.CONFIRMED || order.orderStatus == OrderStatus.PACKED) {
+                          OrderStatus.SHIPPED
+                        } else null
+                        onSaveCourierDetails(order.id, finalCourier, trackingIdInput.trim(), cleanUrl, targetStatus) { updatedOrder ->
+                          courierSaveFeedback = "Saved & sharing with customer..."
+                          CourierTrackingUtils.shareCourierDetailsWithCustomer(context, updatedOrder)
+                        }
+                      },
+                      colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain),
+                      modifier = Modifier.weight(1.4f).height(40.dp),
+                      shape = RoundedCornerShape(8.dp)
+                    ) {
+                      Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                      Spacer(modifier = Modifier.width(4.dp))
+                      Text("Save & Share", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+                  }
                 }
               }
             }
 
-            // Ordered items list preview
-            Text(
-              "${order.items.size} item(s): " + order.items.joinToString(", ") { "${it.productName} (x${it.quantity})" },
-              color = TextMutedDark,
-              fontSize = 10.sp,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis
-            )
-
-            // Complete Order Action Row: Edit, Invoice, Tracking & Delete
+            // Order Action Row: Edit, Invoice & Delete
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(6.dp)
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-              // Edit Order (Customer, Products, Price, COD, Status)
               Button(
                 onClick = { selectedOrderForEdit = order },
                 colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain),
-                modifier = Modifier.weight(1f).height(38.dp),
-                shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp)
+                modifier = Modifier.weight(1f).height(40.dp),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp)
               ) {
-                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(13.dp))
-                Spacer(modifier = Modifier.width(3.dp))
-                Text("Edit", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Edit Order", fontWeight = FontWeight.Bold, fontSize = 11.sp)
               }
 
-              // Invoice (View, Print PDF, WhatsApp Share)
               OutlinedButton(
                 onClick = { selectedOrderForInvoice = order },
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldLight),
                 border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary),
-                modifier = Modifier.weight(1f).height(38.dp),
-                shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp)
+                modifier = Modifier.weight(1f).height(40.dp),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp)
               ) {
-                Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(13.dp))
-                Spacer(modifier = Modifier.width(3.dp))
+                Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text("Invoice", fontWeight = FontWeight.Bold, fontSize = 11.sp)
               }
 
-              // Tracking & Checkpoints
-              OutlinedButton(
-                onClick = { selectedOrderForTracking = order },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF60A5FA)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3B82F6)),
-                modifier = Modifier.weight(1.2f).height(38.dp),
-                shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp)
-              ) {
-                Icon(Icons.Default.LocalShipping, contentDescription = null, modifier = Modifier.size(13.dp))
-                Spacer(modifier = Modifier.width(3.dp))
-                Text("Tracking", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-              }
-
-              // Delete Order Button (with confirmation)
               OutlinedButton(
                 onClick = { orderToDelete = order },
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = RedDiscount),
                 border = androidx.compose.foundation.BorderStroke(1.dp, RedDiscount.copy(alpha = 0.5f)),
-                modifier = Modifier.size(38.dp),
-                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.size(40.dp),
+                shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(0.dp)
               ) {
-                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = RedDiscount, modifier = Modifier.size(15.dp))
+                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = RedDiscount, modifier = Modifier.size(16.dp))
               }
             }
           }
@@ -1826,22 +2227,9 @@ fun AdminOrdersView(
 
   // 2. Invoice Dialog (View, Print, WhatsApp)
   selectedOrderForInvoice?.let { ord ->
-    AdminInvoiceDialog(
+    OrderInvoiceDialog(
       order = ord,
       onDismiss = { selectedOrderForInvoice = null }
-    )
-  }
-
-  // 3. Tracking & Checkpoints Dialog
-  selectedOrderForTracking?.let { ord ->
-    AdminAdvancedTrackingDialog(
-      order = ord,
-      couriers = couriers,
-      onDismiss = { selectedOrderForTracking = null },
-      onSave = { id, st, cr, trk, loc, nextDest, locDetails, notes, estDate, cps ->
-        onUpdateShipmentDetails(id, st, cr, trk, loc, nextDest, locDetails, notes, estDate, cps)
-        selectedOrderForTracking = null
-      }
     )
   }
 
@@ -1994,8 +2382,28 @@ fun AdminInventoryView(
 fun AdminCouponsView(
   coupons: List<Coupon>,
   onAddCoupon: () -> Unit,
+  onEditCoupon: (Coupon) -> Unit,
+  onToggleCouponActive: (Coupon, Boolean) -> Unit,
   onDeleteCoupon: (String) -> Unit
 ) {
+  var searchQuery by remember { mutableStateOf("") }
+  var statusFilter by remember { mutableStateOf("ALL") } // ALL, ACTIVE, PAUSED
+
+  val filteredCoupons = remember(coupons, searchQuery, statusFilter) {
+    val q = searchQuery.trim()
+    coupons.filter { coupon ->
+      val matchesStatus = when (statusFilter) {
+        "ACTIVE" -> coupon.isActive
+        "PAUSED" -> !coupon.isActive
+        else -> true
+      }
+      val matchesQuery = q.isBlank() ||
+        coupon.code.contains(q, ignoreCase = true) ||
+        coupon.discountValue.toString().contains(q)
+      matchesStatus && matchesQuery
+    }
+  }
+
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(16.dp),
@@ -2007,8 +2415,16 @@ fun AdminCouponsView(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Text("Discount Coupons (${coupons.size})", fontWeight = FontWeight.Bold, color = Color.White)
-        Button(onClick = onAddCoupon, colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Discount Coupons (${coupons.size})", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
+          Text("Android Admin Coupons via Firebase Firestore (Spin & Win coupons use Supabase)", color = TextSecondaryDark, fontSize = 11.sp)
+        }
+        Button(
+          onClick = onAddCoupon,
+          modifier = Modifier.heightIn(min = 48.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain),
+          shape = RoundedCornerShape(8.dp)
+        ) {
           Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
           Spacer(modifier = Modifier.width(4.dp))
           Text("New Coupon", fontWeight = FontWeight.Bold)
@@ -2016,30 +2432,131 @@ fun AdminCouponsView(
       }
     }
 
-    items(coupons) { coupon ->
+    item {
+      OutlinedTextField(
+        value = searchQuery,
+        onValueChange = { searchQuery = it },
+        label = { Text("Search coupon code...") },
+        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = GoldPrimary) },
+        trailingIcon = {
+          if (searchQuery.isNotBlank()) {
+            IconButton(onClick = { searchQuery = "" }) {
+              Icon(Icons.Default.Clear, contentDescription = "Clear search", tint = TextSecondaryDark)
+            }
+          }
+        },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+      )
+    }
+
+    item {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        FilterChip(
+          selected = statusFilter == "ALL",
+          onClick = { statusFilter = "ALL" },
+          label = { Text("All (${coupons.size})", fontSize = 11.sp) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = GoldPrimary, selectedLabelColor = BlackMain)
+        )
+        FilterChip(
+          selected = statusFilter == "ACTIVE",
+          onClick = { statusFilter = "ACTIVE" },
+          label = { Text("Active (${coupons.count { it.isActive }})", fontSize = 11.sp) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = GreenStock, selectedLabelColor = Color.White)
+        )
+        FilterChip(
+          selected = statusFilter == "PAUSED",
+          onClick = { statusFilter = "PAUSED" },
+          label = { Text("Paused (${coupons.count { !it.isActive }})", fontSize = 11.sp) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = RedDiscount, selectedLabelColor = Color.White)
+        )
+      }
+    }
+
+    if (filteredCoupons.isEmpty()) {
+      item {
+        Box(
+          modifier = Modifier.fillMaxWidth().padding(32.dp),
+          contentAlignment = Alignment.Center
+        ) {
+          Text(
+            text = if (coupons.isEmpty()) "No coupons created yet. Tap New Coupon to publish one via Firebase Firestore."
+            else "No coupons match your filter.",
+            color = TextSecondaryDark,
+            fontSize = 13.sp
+          )
+        }
+      }
+    }
+
+    items(filteredCoupons, key = { it.code }) { coupon ->
       Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = BlackCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder)
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (coupon.isActive) GoldPrimary.copy(alpha = 0.4f) else BlackCardBorder)
       ) {
-        Row(
+        Column(
           modifier = Modifier
             .fillMaxWidth()
             .padding(12.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically
+          verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-          Column {
-            Text(coupon.code, fontWeight = FontWeight.Bold, color = GoldPrimary, fontSize = 14.sp)
-            Text(
-              text = "Discount: ${if (coupon.discountType == DiscountType.PERCENTAGE) "${coupon.discountValue}%" else "Rs. ${coupon.discountValue}"} | Min: Rs. ${coupon.minOrderAmount}",
-              color = TextSecondaryDark,
-              fontSize = 11.sp
-            )
-          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(coupon.code, fontWeight = FontWeight.Bold, color = GoldPrimary, fontSize = 14.sp)
+                Surface(
+                  color = if (coupon.isActive) GreenStock.copy(alpha = 0.16f) else RedDiscount.copy(alpha = 0.16f),
+                  shape = RoundedCornerShape(4.dp)
+                ) {
+                  Text(
+                    if (coupon.isActive) "ACTIVE" else "PAUSED",
+                    color = if (coupon.isActive) GreenStock else RedDiscount,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                  )
+                }
+              }
+              Text(
+                text = "Discount: ${if (coupon.discountType == DiscountType.PERCENTAGE) "${coupon.discountValue.toInt()}%" else CurrencyFormatter.format(coupon.discountValue)} | Min: ${CurrencyFormatter.format(coupon.minOrderAmount)}",
+                color = TextSecondaryDark,
+                fontSize = 11.sp
+              )
+              val extraInfo = listOfNotNull(
+                if (coupon.maxDiscount > 0.0 && coupon.discountType == DiscountType.PERCENTAGE) "Max cap: ${CurrencyFormatter.format(coupon.maxDiscount)}" else null,
+                if (coupon.expiryDate.isNotBlank()) "Exp: ${coupon.expiryDate}" else null,
+                "Uses left: ${coupon.usageLimit}"
+              ).joinToString(" • ")
+              Text(extraInfo, color = TextMutedDark, fontSize = 10.sp)
+            }
 
-          IconButton(onClick = { onDeleteCoupon(coupon.code) }) {
-            Icon(imageVector = Icons.Default.Delete, contentDescription = "Delete", tint = RedDiscount)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Switch(
+                checked = coupon.isActive,
+                onCheckedChange = { active -> onToggleCouponActive(coupon, active) },
+                colors = SwitchDefaults.colors(checkedThumbColor = BlackMain, checkedTrackColor = GreenStock)
+              )
+              IconButton(
+                onClick = { onEditCoupon(coupon) },
+                modifier = Modifier.size(48.dp)
+              ) {
+                Icon(imageVector = Icons.Default.Edit, contentDescription = "Edit Coupon", tint = GoldPrimary)
+              }
+              IconButton(
+                onClick = { onDeleteCoupon(coupon.code) },
+                modifier = Modifier.size(48.dp)
+              ) {
+                Icon(imageVector = Icons.Default.Delete, contentDescription = "Delete Coupon", tint = RedDiscount)
+              }
+            }
           }
         }
       }
@@ -2055,12 +2572,65 @@ fun AdminSettingsView(
 ) {
   var whatsapp by remember(settings) { mutableStateOf(settings.whatsappNumber) }
   var email by remember(settings) { mutableStateOf(settings.supportEmail) }
-  var deliveryFee by remember(settings) { mutableStateOf(settings.defaultDeliveryFee.toString()) }
-  var freeThreshold by remember(settings) { mutableStateOf(settings.freeDeliveryThreshold.toString()) }
-  var savedSuccess by remember { mutableStateOf(false) }
+  var storeLocation by remember(settings) { mutableStateOf(settings.storeLocation) }
+  var websiteUrl by remember(settings) { mutableStateOf(settings.websiteUrl) }
+  var isFreeDeliveryEnabled by remember(settings) { mutableStateOf(settings.isFreeDeliveryEnabled) }
+  var deliveryFee by remember(settings) { mutableStateOf(settings.defaultDeliveryFee.toLong().toString()) }
+  var freeThreshold by remember(settings) { mutableStateOf(settings.freeDeliveryThreshold.toLong().toString()) }
+  var progressMsg by remember(settings) { mutableStateOf(settings.freeDeliveryProgressMessage) }
+  var unlockedMsg by remember(settings) { mutableStateOf(settings.freeDeliveryUnlockedMessage) }
+
+  var isCodEnabled by remember(settings) { mutableStateOf(settings.isCodEnabled) }
+  var isBankTransferEnabled by remember(settings) { mutableStateOf(settings.isBankTransferEnabled) }
+  var isJazzCashEnabled by remember(settings) { mutableStateOf(settings.isJazzCashEnabled) }
+  var isEasyPaisaEnabled by remember(settings) { mutableStateOf(settings.isEasyPaisaEnabled) }
+  var bankName by remember(settings) { mutableStateOf(settings.bankName) }
+  var bankAccountTitle by remember(settings) { mutableStateOf(settings.bankAccountTitle) }
+  var bankAccountNumber by remember(settings) { mutableStateOf(settings.bankAccountNumber) }
+  var bankIban by remember(settings) { mutableStateOf(settings.bankIban) }
+  var jazzCashNumber by remember(settings) { mutableStateOf(settings.jazzCashNumber) }
+  var jazzCashAccountTitle by remember(settings) { mutableStateOf(settings.jazzCashAccountTitle) }
+  var easyPaisaNumber by remember(settings) { mutableStateOf(settings.easyPaisaNumber) }
+  var easyPaisaAccountTitle by remember(settings) { mutableStateOf(settings.easyPaisaAccountTitle) }
+  var paymentInstructions by remember(settings) { mutableStateOf(settings.paymentInstructions) }
+
+  val adminError by viewModel.adminErrorMessage.collectAsState()
+  val adminFeedback by viewModel.adminFeedbackMessage.collectAsState()
+  var saveAttempted by remember { mutableStateOf(false) }
+  val savedSuccess = saveAttempted && adminError == null && adminFeedback != null
 
   var showAdminChangePasswordDialog by remember { mutableStateOf(false) }
   var passwordNotice by remember { mutableStateOf<String?>(null) }
+
+  val saveCombinedSettings: () -> Unit = {
+    saveAttempted = true
+    onSaveSettings(
+      settings.copy(
+        whatsappNumber = whatsapp.trim().ifBlank { settings.whatsappNumber },
+        supportEmail = email.trim().ifBlank { settings.supportEmail },
+        defaultDeliveryFee = (deliveryFee.toDoubleOrNull() ?: settings.defaultDeliveryFee).coerceAtLeast(0.0),
+        freeDeliveryThreshold = (freeThreshold.toDoubleOrNull() ?: settings.freeDeliveryThreshold).coerceAtLeast(0.0),
+        isFreeDeliveryEnabled = isFreeDeliveryEnabled,
+        freeDeliveryProgressMessage = progressMsg.trim().ifBlank { DeliveryCalculator.DEFAULT_PROGRESS_MESSAGE },
+        freeDeliveryUnlockedMessage = unlockedMsg.trim().ifBlank { DeliveryCalculator.DEFAULT_UNLOCKED_MESSAGE },
+        storeLocation = storeLocation.trim().ifBlank { settings.storeLocation },
+        websiteUrl = websiteUrl.trim().ifBlank { settings.websiteUrl },
+        isCodEnabled = isCodEnabled,
+        isBankTransferEnabled = isBankTransferEnabled,
+        isJazzCashEnabled = isJazzCashEnabled,
+        isEasyPaisaEnabled = isEasyPaisaEnabled,
+        bankName = bankName.trim(),
+        bankAccountTitle = bankAccountTitle.trim(),
+        bankAccountNumber = bankAccountNumber.trim(),
+        bankIban = bankIban.trim(),
+        jazzCashNumber = jazzCashNumber.trim(),
+        jazzCashAccountTitle = jazzCashAccountTitle.trim(),
+        easyPaisaNumber = easyPaisaNumber.trim(),
+        easyPaisaAccountTitle = easyPaisaAccountTitle.trim(),
+        paymentInstructions = paymentInstructions.trim()
+      )
+    )
+  }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
@@ -2068,10 +2638,13 @@ fun AdminSettingsView(
     verticalArrangement = Arrangement.spacedBy(14.dp)
   ) {
     item {
-      Text("Store & Contact Settings", fontWeight = FontWeight.Bold, color = Color.White)
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("App Store, Shipping & Payment Settings", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
+        Text("Android-specific settings synced via Firebase Firestore", color = TextSecondaryDark, fontSize = 11.sp)
+      }
     }
 
-    // 1. Store Settings Card
+    // 1. Store & Shipping Settings Card
     item {
       Card(
         modifier = Modifier.fillMaxWidth(),
@@ -2079,9 +2652,67 @@ fun AdminSettingsView(
         border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder)
       ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+          Text("Shipping & Free Delivery Settings", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Enable Free Delivery Promotion", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+              Text("Applies to Cart progress bar & Checkout across Android Apps", color = TextSecondaryDark, fontSize = 11.sp)
+            }
+            Switch(
+              checked = isFreeDeliveryEnabled,
+              onCheckedChange = { isFreeDeliveryEnabled = it; saveAttempted = false },
+              colors = SwitchDefaults.colors(checkedThumbColor = BlackMain, checkedTrackColor = GoldPrimary)
+            )
+          }
+
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = deliveryFee,
+              onValueChange = { deliveryFee = it; saveAttempted = false },
+              label = { Text("Standard Fee (PKR)") },
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+
+            OutlinedTextField(
+              value = freeThreshold,
+              onValueChange = { freeThreshold = it; saveAttempted = false },
+              label = { Text("Free Threshold (PKR)") },
+              singleLine = true,
+              enabled = isFreeDeliveryEnabled,
+              modifier = Modifier.weight(1f)
+            )
+          }
+
+          OutlinedTextField(
+            value = progressMsg,
+            onValueChange = { progressMsg = it; saveAttempted = false },
+            label = { Text("Progress Bar Message ({amount} placeholder)") },
+            singleLine = true,
+            enabled = isFreeDeliveryEnabled,
+            modifier = Modifier.fillMaxWidth()
+          )
+
+          OutlinedTextField(
+            value = unlockedMsg,
+            onValueChange = { unlockedMsg = it; saveAttempted = false },
+            label = { Text("Unlocked Free Delivery Message") },
+            singleLine = true,
+            enabled = isFreeDeliveryEnabled,
+            modifier = Modifier.fillMaxWidth()
+          )
+
+          HorizontalDivider(color = BlackDivider)
+          Text("Store Contact & Display Details", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+
           OutlinedTextField(
             value = whatsapp,
-            onValueChange = { whatsapp = it },
+            onValueChange = { whatsapp = it; saveAttempted = false },
             label = { Text("Official WhatsApp Number") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -2089,51 +2720,77 @@ fun AdminSettingsView(
 
           OutlinedTextField(
             value = email,
-            onValueChange = { email = it },
+            onValueChange = { email = it; saveAttempted = false },
             label = { Text("Support Email") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
           )
 
           OutlinedTextField(
-            value = deliveryFee,
-            onValueChange = { deliveryFee = it },
-            label = { Text("Standard Delivery Fee (PKR)") },
+            value = storeLocation,
+            onValueChange = { storeLocation = it; saveAttempted = false },
+            label = { Text("Store Location") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
           )
 
           OutlinedTextField(
-            value = freeThreshold,
-            onValueChange = { freeThreshold = it },
-            label = { Text("Free Delivery Threshold (PKR)") },
+            value = websiteUrl,
+            onValueChange = { websiteUrl = it; saveAttempted = false },
+            label = { Text("Official Store Website URL") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
           )
 
           Button(
-            onClick = {
-              onSaveSettings(
-                settings.copy(
-                  whatsappNumber = whatsapp,
-                  supportEmail = email,
-                  defaultDeliveryFee = deliveryFee.toDoubleOrNull() ?: 200.0,
-                  freeDeliveryThreshold = freeThreshold.toDoubleOrNull() ?: 3000.0
-                )
-              )
-              savedSuccess = true
-            },
+            onClick = saveCombinedSettings,
             colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
           ) {
-            Text("Save Settings", fontWeight = FontWeight.Bold)
+            Text("Save App Settings to Firebase", fontWeight = FontWeight.Bold)
           }
 
-          if (savedSuccess) {
-            Text("Settings saved successfully!", color = GreenStock, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          if (saveAttempted && !adminError.isNullOrBlank()) {
+            Text(adminError.orEmpty(), color = RedDiscount, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+          } else if (savedSuccess) {
+            Text("App settings saved & synced via Firebase Firestore!", color = GreenStock, fontSize = 12.sp, fontWeight = FontWeight.Bold)
           }
         }
       }
+    }
+
+    // 1.5 Payment Gateway Settings Card
+    item {
+      AdminPaymentSettingsCard(
+        isCodEnabled = isCodEnabled,
+        onCodEnabledChange = { isCodEnabled = it; saveAttempted = false },
+        isBankTransferEnabled = isBankTransferEnabled,
+        onBankTransferEnabledChange = { isBankTransferEnabled = it; saveAttempted = false },
+        isJazzCashEnabled = isJazzCashEnabled,
+        onJazzCashEnabledChange = { isJazzCashEnabled = it; saveAttempted = false },
+        isEasyPaisaEnabled = isEasyPaisaEnabled,
+        onEasyPaisaEnabledChange = { isEasyPaisaEnabled = it; saveAttempted = false },
+        bankName = bankName,
+        onBankNameChange = { bankName = it; saveAttempted = false },
+        bankAccountTitle = bankAccountTitle,
+        onBankAccountTitleChange = { bankAccountTitle = it; saveAttempted = false },
+        bankAccountNumber = bankAccountNumber,
+        onBankAccountNumberChange = { bankAccountNumber = it; saveAttempted = false },
+        bankIban = bankIban,
+        onBankIbanChange = { bankIban = it; saveAttempted = false },
+        jazzCashNumber = jazzCashNumber,
+        onJazzCashNumberChange = { jazzCashNumber = it; saveAttempted = false },
+        jazzCashAccountTitle = jazzCashAccountTitle,
+        onJazzCashAccountTitleChange = { jazzCashAccountTitle = it; saveAttempted = false },
+        easyPaisaNumber = easyPaisaNumber,
+        onEasyPaisaNumberChange = { easyPaisaNumber = it; saveAttempted = false },
+        easyPaisaAccountTitle = easyPaisaAccountTitle,
+        onEasyPaisaAccountTitleChange = { easyPaisaAccountTitle = it; saveAttempted = false },
+        paymentInstructions = paymentInstructions,
+        onPaymentInstructionsChange = { paymentInstructions = it; saveAttempted = false },
+        onSaveAllSettings = saveCombinedSettings,
+        savedSuccess = savedSuccess
+      )
     }
 
     // 2. Administrator Credentials & Safe Password Reset Section
@@ -2221,9 +2878,19 @@ fun ProductFormDialog(
   var price by remember { mutableStateOf(initialProduct?.price?.let { if (it > 0) it.toLong().toString() else "" } ?: "") }
   var salePrice by remember { mutableStateOf(initialProduct?.salePrice?.let { if (it > 0) it.toLong().toString() else "" } ?: "") }
   var stock by remember { mutableStateOf((initialProduct?.stock ?: 10).toString()) }
+  var lowStockThreshold by remember { mutableStateOf((initialProduct?.lowStockThreshold ?: 3).toString()) }
+  var brand by remember { mutableStateOf(initialProduct?.brand ?: "Arshad Collection") }
   var selectedCategory by remember { mutableStateOf(initialProduct?.categoryId ?: categories.firstOrNull()?.id ?: "men") }
+  var subcategoryId by remember { mutableStateOf(initialProduct?.subcategoryId ?: "") }
+  var sizesInput by remember { mutableStateOf(initialProduct?.sizes?.joinToString(", ") ?: "") }
+  var colorsInput by remember { mutableStateOf(initialProduct?.colors?.joinToString(", ") ?: "") }
+  var tagsInput by remember { mutableStateOf(initialProduct?.tags?.joinToString(", ") ?: "") }
   var description by remember { mutableStateOf(initialProduct?.description ?: "") }
-  var images by remember { mutableStateOf(initialProduct?.images ?: listOf("hero_banner_luxury_1787981532790")) }
+  var images by remember { mutableStateOf(initialProduct?.images ?: emptyList()) }
+  var isActive by remember { mutableStateOf(initialProduct?.isActive ?: true) }
+  var isFeatured by remember { mutableStateOf(initialProduct?.isFeatured ?: false) }
+  var isNewArrival by remember { mutableStateOf(initialProduct?.isNewArrival ?: !isEditMode) }
+  var isBestSeller by remember { mutableStateOf(initialProduct?.isBestSeller ?: false) }
   var imageIndexToReplace by remember { mutableStateOf<Int?>(null) }
   var manualUrl by remember { mutableStateOf("") }
   var formError by remember { mutableStateOf<String?>(null) }
@@ -2344,10 +3011,76 @@ fun ProductFormDialog(
         }
 
         item {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            OutlinedTextField(
+              value = stock,
+              onValueChange = { stock = it },
+              label = { Text("Stock Qty") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+              value = lowStockThreshold,
+              onValueChange = { lowStockThreshold = it },
+              label = { Text("Low Stock Alert") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+          }
+        }
+
+        item {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            OutlinedTextField(
+              value = brand,
+              onValueChange = { brand = it },
+              label = { Text("Brand") },
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+              value = subcategoryId,
+              onValueChange = { subcategoryId = it },
+              label = { Text("Subcategory (Optional)") },
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+          }
+        }
+
+        item {
           OutlinedTextField(
-            value = stock,
-            onValueChange = { stock = it },
-            label = { Text("Stock Quantity") },
+            value = sizesInput,
+            onValueChange = { sizesInput = it },
+            label = { Text("Sizes (comma-separated, e.g. S, M, L, XL)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+        }
+
+        item {
+          OutlinedTextField(
+            value = colorsInput,
+            onValueChange = { colorsInput = it },
+            label = { Text("Colors (comma-separated, e.g. Black, Gold, Ivory)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+        }
+
+        item {
+          OutlinedTextField(
+            value = tagsInput,
+            onValueChange = { tagsInput = it },
+            label = { Text("Tags (comma-separated, e.g. embroidered, festive)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
           )
@@ -2636,6 +3369,56 @@ fun ProductFormDialog(
           )
         }
 
+        item {
+          Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = BlackCard),
+            border = BorderStroke(1.dp, BlackCardBorder)
+          ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text("Visibility & Merchandising Flags", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text("Published (Visible to Customers)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                  Text("Unpublish to hide from Website & Customer Apps", color = TextSecondaryDark, fontSize = 10.sp)
+                }
+                Switch(
+                  checked = isActive,
+                  onCheckedChange = { isActive = it },
+                  colors = SwitchDefaults.colors(checkedThumbColor = BlackMain, checkedTrackColor = GreenStock)
+                )
+              }
+              LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                  FilterChip(
+                    selected = isFeatured,
+                    onClick = { isFeatured = !isFeatured },
+                    label = { Text("Featured", fontSize = 11.sp) }
+                  )
+                }
+                item {
+                  FilterChip(
+                    selected = isNewArrival,
+                    onClick = { isNewArrival = !isNewArrival },
+                    label = { Text("New Arrival", fontSize = 11.sp) }
+                  )
+                }
+                item {
+                  FilterChip(
+                    selected = isBestSeller,
+                    onClick = { isBestSeller = !isBestSeller },
+                    label = { Text("Best Seller", fontSize = 11.sp) }
+                  )
+                }
+              }
+            }
+          }
+        }
+
         if (formError != null) {
           item {
             Text(formError ?: "", color = RedDiscount, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -2655,7 +3438,14 @@ fun ProductFormDialog(
             formError = "Please enter a valid regular price."
             return@Button
           }
-          val finalImages = if (images.isNotEmpty()) images else listOf("hero_banner_luxury_1787981532790")
+          val parsedSalePrice = salePrice.trim().takeIf { it.isNotBlank() }?.toDoubleOrNull()
+          if (salePrice.isNotBlank() && (parsedSalePrice == null || parsedSalePrice <= 0.0 || parsedSalePrice >= parsedPrice)) {
+            formError = "Sale price must be greater than 0 and less than regular price."
+            return@Button
+          }
+
+          fun parseCsv(input: String): List<String> =
+            input.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
 
           viewModel.clearUploadStatus()
           onSave(
@@ -2663,15 +3453,30 @@ fun ProductFormDialog(
               id = initialProduct?.id ?: 0L,
               supabaseId = initialProduct?.supabaseId.orEmpty(),
               name = name.trim(),
-              slug = name.trim().lowercase().replace(" ", "-"),
+              slug = initialProduct?.slug?.ifBlank { name.trim().lowercase().replace("[^a-z0-9]+".toRegex(), "-") }
+                ?: name.trim().lowercase().replace("[^a-z0-9]+".toRegex(), "-"),
               sku = sku.ifBlank { "AC-ITEM-${System.currentTimeMillis() % 1000}" }.trim(),
               price = parsedPrice,
-              salePrice = salePrice.toDoubleOrNull(),
-              stock = stock.toIntOrNull() ?: 10,
+              salePrice = parsedSalePrice,
+              costPrice = initialProduct?.costPrice,
+              stock = (stock.toIntOrNull() ?: 10).coerceAtLeast(0),
+              lowStockThreshold = (lowStockThreshold.toIntOrNull() ?: 3).coerceAtLeast(0),
               categoryId = selectedCategory,
+              subcategoryId = subcategoryId.trim(),
+              brand = brand.trim().ifBlank { "Arshad Collection" },
               description = description.ifBlank { name }.trim(),
               shortDescription = description.ifBlank { name }.trim(),
-              images = finalImages
+              images = images,
+              sizes = parseCsv(sizesInput),
+              colors = parseCsv(colorsInput),
+              tags = parseCsv(tagsInput),
+              rating = initialProduct?.rating ?: 4.8f,
+              reviewCount = initialProduct?.reviewCount ?: 0,
+              isFeatured = isFeatured,
+              isBestSeller = isBestSeller,
+              isNewArrival = isNewArrival,
+              isActive = isActive,
+              createdAt = initialProduct?.createdAt ?: System.currentTimeMillis()
             )
           )
         },
@@ -2703,6 +3508,9 @@ fun CategoryFormDialog(
 
   var name by remember { mutableStateOf(initialCategory?.name ?: "") }
   var id by remember { mutableStateOf(initialCategory?.id ?: "") }
+  var subcategoriesInput by remember { mutableStateOf(initialCategory?.subcategories?.joinToString(", ") ?: "") }
+  var sortOrder by remember { mutableStateOf((initialCategory?.sortOrder ?: 0).toString()) }
+  var isActive by remember { mutableStateOf(initialCategory?.isActive ?: true) }
   var imageResName by remember { mutableStateOf(initialCategory?.imageResName ?: "") }
   var manualUrl by remember { mutableStateOf("") }
   var formError by remember { mutableStateOf<String?>(null) }
@@ -2774,6 +3582,45 @@ fun CategoryFormDialog(
             enabled = !isEditMode,
             modifier = Modifier.fillMaxWidth()
           )
+        }
+
+        item {
+          OutlinedTextField(
+            value = subcategoriesInput,
+            onValueChange = { subcategoriesInput = it },
+            label = { Text("Subcategories (comma-separated, Optional)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+        }
+
+        item {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            OutlinedTextField(
+              value = sortOrder,
+              onValueChange = { sortOrder = it },
+              label = { Text("Sort Order") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+            Row(
+              modifier = Modifier.weight(1f),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Text("Active", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+              Switch(
+                checked = isActive,
+                onCheckedChange = { isActive = it },
+                colors = SwitchDefaults.colors(checkedThumbColor = BlackMain, checkedTrackColor = GreenStock)
+              )
+            }
+          }
         }
 
         // Image Upload Section
@@ -2940,6 +3787,7 @@ fun CategoryFormDialog(
             return@Button
           }
           val finalId = if (id.isNotBlank()) id.trim() else name.trim().lowercase().replace(" ", "_")
+          val parsedSubcategories = subcategoriesInput.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
           viewModel.clearUploadStatus()
           onSave(
             Category(
@@ -2948,9 +3796,9 @@ fun CategoryFormDialog(
               slug = finalId,
               imageResName = imageResName.ifBlank { initialCategory?.imageResName ?: "cat_men_wear_1787981550518" },
               productCount = initialCategory?.productCount ?: 0,
-              subcategories = initialCategory?.subcategories ?: emptyList(),
-              sortOrder = initialCategory?.sortOrder ?: 0,
-              isActive = true
+              subcategories = parsedSubcategories,
+              sortOrder = sortOrder.toIntOrNull() ?: (initialCategory?.sortOrder ?: 0),
+              isActive = isActive
             )
           )
         },
@@ -2975,52 +3823,25 @@ fun AddCouponDialog(
   onDismiss: () -> Unit,
   onSave: (Coupon) -> Unit
 ) {
-  var code by remember { mutableStateOf("") }
-  var discountValue by remember { mutableStateOf("") }
-  var minAmount by remember { mutableStateOf("2000") }
-
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    containerColor = BlackSurface,
-    title = { Text("Create Discount Coupon", color = GoldPrimary, fontWeight = FontWeight.Bold) },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Coupon Code (e.g. SAVE15)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = discountValue, onValueChange = { discountValue = it }, label = { Text("Discount Percent (e.g. 15)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = minAmount, onValueChange = { minAmount = it }, label = { Text("Min Order Amount (PKR)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-      }
-    },
-    confirmButton = {
-      Button(
-        onClick = {
-          if (code.isNotBlank() && discountValue.toDoubleOrNull() != null) {
-            onSave(
-              Coupon(
-                code = code.uppercase().trim(),
-                discountType = DiscountType.PERCENTAGE,
-                discountValue = discountValue.toDouble(),
-                minOrderAmount = minAmount.toDoubleOrNull() ?: 0.0,
-                isActive = true
-              )
-            )
-          }
-        },
-        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)
-      ) {
-        Text("Create Coupon", fontWeight = FontWeight.Bold)
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondaryDark) }
-    }
-  )
+  EnhancedCouponDialog(initialCoupon = null, onDismiss = onDismiss, onSave = onSave)
 }
 
 @Composable
 fun AdminNotificationsView(
   viewModel: ShopViewModel
 ) {
+  val isAdmin by viewModel.isAdminLoggedIn.collectAsState()
+  if (!isAdmin) return
+
   val notifications: List<NotificationItem> by viewModel.notifications.collectAsState()
+  val registeredDeviceCount by viewModel.registeredDeviceCount.collectAsState()
+  val lastBroadcastStatus by viewModel.lastBroadcastStatus.collectAsState()
+
+  LaunchedEffect(isAdmin) {
+    if (isAdmin) {
+      viewModel.refreshRegisteredDeviceCount()
+    }
+  }
 
   var title by remember { mutableStateOf("") }
   var message by remember { mutableStateOf("") }
@@ -3101,6 +3922,22 @@ fun AdminNotificationsView(
             Text("Product Updates", color = TextSecondaryDark, fontSize = 11.sp)
             Spacer(modifier = Modifier.height(4.dp))
             Text("$newProductCount", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+        Card(
+          modifier = Modifier.weight(1f),
+          colors = CardDefaults.cardColors(containerColor = BlackCard),
+          border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.25f))
+        ) {
+          Column(modifier = Modifier.padding(12.dp)) {
+            Text("Push Devices", color = TextSecondaryDark, fontSize = 11.sp)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+              registeredDeviceCount?.toString() ?: "—",
+              color = GoldPrimary,
+              fontSize = 20.sp,
+              fontWeight = FontWeight.Bold
+            )
           }
         }
       }
@@ -3209,7 +4046,8 @@ fun AdminNotificationsView(
           )
 
           // Feedback Status
-          statusMessage?.let { msg ->
+          val displayedFeedback = if (isError) statusMessage else (lastBroadcastStatus ?: statusMessage)
+          displayedFeedback?.let { msg ->
             Text(
               msg,
               color = if (isError) RedDiscount else Color(0xFF4CAF50),
@@ -3235,11 +4073,12 @@ fun AdminNotificationsView(
                 type = selectedType,
                 onSuccess = {
                   isSending = false
-                  statusMessage = "✓ Broadcast sent successfully to all customers!"
+                  statusMessage = "✓ Broadcast dispatched to all customer devices!"
                   isError = false
                   title = ""
                   message = ""
                   customLink = ""
+                  viewModel.refreshRegisteredDeviceCount()
                 },
                 onError = { err ->
                   isSending = false
@@ -3432,4 +4271,389 @@ fun AdminNotificationsView(
     }
   }
 }
+
+@Composable
+fun AdminBannersView(
+  banners: List<HomeBanner>,
+  onAddBanner: () -> Unit,
+  onEditBanner: (HomeBanner) -> Unit,
+  onToggleBannerActive: (HomeBanner, Boolean) -> Unit,
+  onDeleteBanner: (Long) -> Unit
+) {
+  var searchQuery by remember { mutableStateOf("") }
+  var statusFilter by remember { mutableStateOf("ALL") } // ALL, ACTIVE, PAUSED
+
+  val filteredBanners = remember(banners, searchQuery, statusFilter) {
+    val q = searchQuery.trim()
+    banners.filter { banner ->
+      val matchesStatus = when (statusFilter) {
+        "ACTIVE" -> banner.isActive
+        "PAUSED" -> !banner.isActive
+        else -> true
+      }
+      val matchesQuery = q.isBlank() ||
+        banner.title.contains(q, ignoreCase = true) ||
+        banner.subtitle.contains(q, ignoreCase = true) ||
+        banner.targetCategory.contains(q, ignoreCase = true)
+      matchesStatus && matchesQuery
+    }
+  }
+
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp)
+  ) {
+    item {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Homepage Banners (${banners.size})", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 16.sp)
+          Text("Synced live across Android Customer Apps via Firebase Firestore", color = TextSecondaryDark, fontSize = 11.sp)
+        }
+        Button(
+          onClick = onAddBanner,
+          modifier = Modifier.heightIn(min = 48.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain),
+          shape = RoundedCornerShape(8.dp)
+        ) {
+          Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Add Banner", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        }
+      }
+    }
+
+    item {
+      OutlinedTextField(
+        value = searchQuery,
+        onValueChange = { searchQuery = it },
+        label = { Text("Search banner title or category...") },
+        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = GoldPrimary) },
+        trailingIcon = {
+          if (searchQuery.isNotBlank()) {
+            IconButton(onClick = { searchQuery = "" }) {
+              Icon(Icons.Default.Clear, contentDescription = "Clear search", tint = TextSecondaryDark)
+            }
+          }
+        },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+      )
+    }
+
+    item {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        FilterChip(
+          selected = statusFilter == "ALL",
+          onClick = { statusFilter = "ALL" },
+          label = { Text("All (${banners.size})", fontSize = 11.sp) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = GoldPrimary, selectedLabelColor = BlackMain)
+        )
+        FilterChip(
+          selected = statusFilter == "ACTIVE",
+          onClick = { statusFilter = "ACTIVE" },
+          label = { Text("Active (${banners.count { it.isActive }})", fontSize = 11.sp) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = GreenStock, selectedLabelColor = Color.White)
+        )
+        FilterChip(
+          selected = statusFilter == "PAUSED",
+          onClick = { statusFilter = "PAUSED" },
+          label = { Text("Paused (${banners.count { !it.isActive }})", fontSize = 11.sp) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = RedDiscount, selectedLabelColor = Color.White)
+        )
+      }
+    }
+
+    if (filteredBanners.isEmpty()) {
+      item {
+        Card(
+          modifier = Modifier.fillMaxWidth(),
+          colors = CardDefaults.cardColors(containerColor = BlackCard),
+          border = BorderStroke(1.dp, BlackCardBorder)
+        ) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            Icon(Icons.Default.ViewCarousel, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(36.dp))
+            Text(
+              text = if (banners.isEmpty()) "No Promotional Banners Yet" else "No Matching Banners",
+              color = Color.White,
+              fontWeight = FontWeight.Bold
+            )
+            Text(
+              text = if (banners.isEmpty()) {
+                "Create a hero banner here to publish it exclusively across every Android customer's Home screen via Firebase Firestore."
+              } else {
+                "Try clearing your search or status filter."
+              },
+              color = TextSecondaryDark,
+              fontSize = 12.sp,
+              textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+          }
+        }
+      }
+    }
+
+    items(filteredBanners, key = { it.id }) { banner ->
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = BlackCard),
+        border = BorderStroke(1.dp, BlackCardBorder)
+      ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            Box(
+              modifier = Modifier
+                .size(width = 88.dp, height = 56.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(BlackSurfaceVariant)
+                .border(1.dp, BlackCardBorder, RoundedCornerShape(8.dp))
+            ) {
+              ProductImageView(
+                imageSource = banner.imageResName,
+                contentDescription = banner.title,
+                modifier = Modifier.fillMaxSize()
+              )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(banner.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              if (banner.subtitle.isNotBlank()) {
+                Text(banner.subtitle, color = TextSecondaryDark, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+              Text("Category: ${banner.targetCategory} • Order: ${banner.sortOrder}", color = GoldPrimary, fontSize = 10.sp)
+            }
+            Switch(
+              checked = banner.isActive,
+              onCheckedChange = { onToggleBannerActive(banner, it) },
+              colors = SwitchDefaults.colors(checkedThumbColor = BlackMain, checkedTrackColor = GreenStock)
+            )
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            TextButton(
+              onClick = { onEditBanner(banner) },
+              modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+              Icon(Icons.Default.Edit, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Edit", color = GoldPrimary, fontSize = 12.sp)
+            }
+            TextButton(
+              onClick = { onDeleteBanner(banner.id) },
+              modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+              Icon(Icons.Default.Delete, contentDescription = null, tint = RedDiscount, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Delete", color = RedDiscount, fontSize = 12.sp)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun BannerFormDialog(
+  initialBanner: HomeBanner?,
+  categories: List<Category>,
+  viewModel: ShopViewModel,
+  onDismiss: () -> Unit,
+  onSave: (HomeBanner) -> Unit
+) {
+  val context = LocalContext.current
+  var title by remember { mutableStateOf(initialBanner?.title ?: "") }
+  var subtitle by remember { mutableStateOf(initialBanner?.subtitle ?: "") }
+  var buttonText by remember { mutableStateOf(initialBanner?.buttonText ?: "Shop Now") }
+  var targetCategory by remember { mutableStateOf(initialBanner?.targetCategory ?: categories.firstOrNull()?.id ?: "men") }
+  var imageUrl by remember { mutableStateOf(initialBanner?.imageResName ?: "") }
+  var sortOrder by remember { mutableStateOf((initialBanner?.sortOrder ?: 0).toString()) }
+  var isActive by remember { mutableStateOf(initialBanner?.isActive ?: true) }
+  var formError by remember { mutableStateOf<String?>(null) }
+
+  val isUploading by viewModel.isUploadingImage.collectAsState()
+
+  val bannerImagePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia()
+  ) { uri ->
+    uri?.let {
+      viewModel.uploadImage(it, context, folder = "banners") { uploadedUrl ->
+        imageUrl = uploadedUrl
+      }
+    }
+  }
+
+  AlertDialog(
+    onDismissRequest = {
+      viewModel.clearUploadStatus()
+      onDismiss()
+    },
+    containerColor = BlackSurface,
+    title = {
+      Text(
+        text = if (initialBanner != null) "Edit Promo Banner" else "Add Promo Banner",
+        color = GoldPrimary,
+        fontWeight = FontWeight.Bold
+      )
+    },
+    text = {
+      LazyColumn(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        item {
+          OutlinedTextField(
+            value = title,
+            onValueChange = { title = it; formError = null },
+            label = { Text("Banner Headline *") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+        }
+        item {
+          OutlinedTextField(
+            value = subtitle,
+            onValueChange = { subtitle = it },
+            label = { Text("Subtitle / Offer Details") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+        }
+        item {
+          Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = buttonText,
+              onValueChange = { buttonText = it },
+              label = { Text("Button Label") },
+              singleLine = true,
+              modifier = Modifier.weight(1.4f)
+            )
+            OutlinedTextField(
+              value = sortOrder,
+              onValueChange = { sortOrder = it },
+              label = { Text("Order") },
+              singleLine = true,
+              modifier = Modifier.weight(0.6f)
+            )
+          }
+        }
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Target Category", color = TextSecondaryDark, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              items(categories) { cat ->
+                FilterChip(
+                  selected = targetCategory == cat.id,
+                  onClick = { targetCategory = cat.id },
+                  label = { Text(cat.name, fontSize = 11.sp) }
+                )
+              }
+            }
+          }
+        }
+        item {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+              value = imageUrl,
+              onValueChange = { imageUrl = it },
+              label = { Text("Banner Image URL") },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+              onClick = {
+                bannerImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+              },
+              colors = ButtonDefaults.buttonColors(containerColor = BlackSurfaceVariant, contentColor = GoldPrimary),
+              border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              if (isUploading) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = GoldPrimary, strokeWidth = 2.dp)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Uploading Banner...")
+              } else {
+                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Upload Banner Image from Gallery")
+              }
+            }
+          }
+        }
+        item {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text("Banner Active on Home Screen", color = Color.White, fontSize = 13.sp)
+            Switch(
+              checked = isActive,
+              onCheckedChange = { isActive = it },
+              colors = SwitchDefaults.colors(checkedThumbColor = BlackMain, checkedTrackColor = GreenStock)
+            )
+          }
+        }
+        if (formError != null) {
+          item {
+            Text(formError!!, color = RedDiscount, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = {
+          if (title.isBlank()) {
+            formError = "Please enter a banner headline."
+            return@Button
+          }
+          viewModel.clearUploadStatus()
+          onSave(
+            HomeBanner(
+              id = initialBanner?.id ?: 0L,
+              remoteId = initialBanner?.remoteId.orEmpty(),
+              title = title.trim(),
+              subtitle = subtitle.trim(),
+              buttonText = buttonText.trim().ifBlank { "Shop Now" },
+              targetCategory = targetCategory.ifBlank { "men" },
+              imageResName = imageUrl.trim(),
+              sortOrder = sortOrder.toIntOrNull() ?: 0,
+              isActive = isActive
+            )
+          )
+        },
+        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)
+      ) {
+        Text(if (initialBanner != null) "Save Banner" else "Publish Banner", fontWeight = FontWeight.Bold)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = {
+        viewModel.clearUploadStatus()
+        onDismiss()
+      }) {
+        Text("Cancel", color = TextSecondaryDark)
+      }
+    }
+  )
+}
+
 

@@ -13,6 +13,10 @@ class SupabaseConfig(context: Context) {
     private const val KEY_URL = "supabase_url"
     private const val KEY_ANON_KEY = "supabase_anon_key"
     private const val KEY_STORAGE_BUCKET = "supabase_storage_bucket"
+    private const val KEY_AUTH_ACCESS_TOKEN = "supabase_auth_access_token"
+    private const val KEY_AUTH_REFRESH_TOKEN = "supabase_auth_refresh_token"
+    private const val KEY_AUTH_EXPIRES_AT_MS = "supabase_auth_expires_at_ms"
+    private const val KEY_AUTH_EMAIL = "supabase_auth_email"
     const val DEFAULT_STORAGE_BUCKET = "products"
   }
 
@@ -51,6 +55,48 @@ class SupabaseConfig(context: Context) {
 
   fun getStorageBucket(): String {
     return prefs.getString(KEY_STORAGE_BUCKET, DEFAULT_STORAGE_BUCKET) ?: DEFAULT_STORAGE_BUCKET
+  }
+
+  fun saveAuthSession(
+    accessToken: String,
+    refreshToken: String,
+    expiresInSeconds: Long,
+    email: String = ""
+  ) {
+    val expiresAtMs = System.currentTimeMillis() + (expiresInSeconds.coerceAtLeast(60L) * 1000L)
+    val editor = prefs.edit()
+      .putString(KEY_AUTH_ACCESS_TOKEN, accessToken.trim())
+      .putString(KEY_AUTH_REFRESH_TOKEN, refreshToken.trim())
+      .putLong(KEY_AUTH_EXPIRES_AT_MS, expiresAtMs)
+    if (email.isNotBlank()) {
+      editor.putString(KEY_AUTH_EMAIL, email.trim().lowercase())
+    }
+    editor.commit()
+  }
+
+  fun getAuthAccessToken(): String = prefs.getString(KEY_AUTH_ACCESS_TOKEN, "")?.trim().orEmpty()
+
+  fun getAuthRefreshToken(): String = prefs.getString(KEY_AUTH_REFRESH_TOKEN, "")?.trim().orEmpty()
+
+  fun getAuthExpiresAtMs(): Long = prefs.getLong(KEY_AUTH_EXPIRES_AT_MS, 0L)
+
+  fun getAuthEmail(): String = prefs.getString(KEY_AUTH_EMAIL, "")?.trim().orEmpty()
+
+  fun hasValidAuthToken(nowMs: Long = System.currentTimeMillis()): Boolean {
+    val token = getAuthAccessToken()
+    val expiresAt = getAuthExpiresAtMs()
+    return token.isNotBlank() && (expiresAt == 0L || nowMs < (expiresAt - 30_000L))
+  }
+
+  fun hasAuthenticatedSession(): Boolean = hasValidAuthToken() || getAuthRefreshToken().isNotBlank()
+
+  fun clearAuthSession() {
+    prefs.edit()
+      .remove(KEY_AUTH_ACCESS_TOKEN)
+      .remove(KEY_AUTH_REFRESH_TOKEN)
+      .remove(KEY_AUTH_EXPIRES_AT_MS)
+      .remove(KEY_AUTH_EMAIL)
+      .commit()
   }
 
   fun isConfigured(): Boolean {

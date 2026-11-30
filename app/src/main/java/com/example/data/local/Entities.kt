@@ -85,7 +85,8 @@ data class OrderEntity(
   val paymentStatus: String = "Pending",
   val orderStatus: String = "PENDING",
   val trackingNumber: String = "",
-  val courier: String = "TCS Express",
+  val courier: String = "",
+  val trackingUrl: String = "",
   val notes: String = "",
   val currentLocation: String = "",
   val nextDestination: String = "",
@@ -112,6 +113,7 @@ data class CourierEntity(
 @Entity(tableName = "reviews")
 data class ReviewEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val remoteId: String = "",
   val productId: Long,
   val customerName: String,
   val rating: Float,
@@ -136,17 +138,22 @@ data class CouponEntity(
 @Entity(tableName = "banners")
 data class BannerEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val remoteId: String = "",
   val title: String,
   val subtitle: String,
   val buttonText: String,
   val targetCategory: String,
   val imageResName: String,
-  val isActive: Boolean = true
+  val sortOrder: Int = 0,
+  val isActive: Boolean = true,
+  val updatedAt: Long = 0L
 )
 
 @Entity(tableName = "notifications")
 data class NotificationEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val remoteId: String = "",
+  val dedupKey: String = "",
   val title: String,
   val message: String,
   val type: String = "PROMO",
@@ -165,12 +172,29 @@ data class AppSettingsEntity(
   val currencySymbol: String = "PKR",
   val defaultDeliveryFee: Double = 200.0,
   val freeDeliveryThreshold: Double = 3000.0,
+  val isFreeDeliveryEnabled: Boolean = true,
+  val freeDeliveryProgressMessage: String = "Add {amount} more for FREE Delivery.",
+  val freeDeliveryUnlockedMessage: String = "Congratulations! You have unlocked FREE Delivery!",
   val isMaintenanceMode: Boolean = false,
   val aboutText: String = "Arshad Collection is a premier online retail enterprise based in Mithi, Tharparkar, Sindh, Pakistan, founded by Arshad Ahmed. Built on the core values of Style • Quality • Trust, we deliver premium Men's and Women's Eastern apparel, luxury home textiles, authentic Multani cultural handicrafts, and crockery to households across Pakistan.",
   val tagline: String = "Style • Quality • Trust",
   val ownerName: String = "Arshad Ahmed",
   val storeLocation: String = "Mithi, Tharparkar, Sindh, Pakistan",
-  val websiteUrl: String = "https://www.arshadcollection.store"
+  val websiteUrl: String = "https://www.arshadcollection.store",
+  val isCodEnabled: Boolean = true,
+  val isBankTransferEnabled: Boolean = true,
+  val isJazzCashEnabled: Boolean = true,
+  val isEasyPaisaEnabled: Boolean = true,
+  val bankName: String = "Meezan Bank / HBL / UBL",
+  val bankAccountTitle: String = "Arshad Collection",
+  val bankAccountNumber: String = "",
+  val bankIban: String = "",
+  val jazzCashNumber: String = "0341-3399629",
+  val jazzCashAccountTitle: String = "Arshad Collection",
+  val easyPaisaNumber: String = "0341-3399629",
+  val easyPaisaAccountTitle: String = "Arshad Collection",
+  val paymentInstructions: String = "WhatsApp payment screenshot for instant verification.",
+  val updatedAt: Long = 0L
 )
 
 @Entity(
@@ -194,6 +218,7 @@ data class UserEntity(
 @Entity(tableName = "return_exchange_requests")
 data class ReturnExchangeEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val remoteId: String = "",
   val orderNumber: String,
   val customerName: String,
   val customerPhone: String,
@@ -209,6 +234,7 @@ data class ReturnExchangeEntity(
 @Entity(tableName = "account_deletion_requests")
 data class AccountDeletionEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val remoteId: String = "",
   val userId: String,
   val userEmail: String,
   val username: String,
@@ -258,6 +284,15 @@ data class ProductAlertEntity(
   val isActive: Boolean = true
 )
 
-
-
-
+@Entity(tableName = "flash_sales")
+data class FlashSaleEntity(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val remoteId: String = "",
+  val title: String = "Flash Sale",
+  val startTimeMs: Long,
+  val endTimeMs: Long,
+  val isManuallyActive: Boolean = true,
+  val itemsJson: String = "[]",
+  val createdAt: Long = System.currentTimeMillis(),
+  val updatedAt: Long = System.currentTimeMillis()
+)

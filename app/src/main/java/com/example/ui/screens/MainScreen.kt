@@ -51,6 +51,8 @@ fun MainScreen(
   val isAdminLoggedIn by viewModel.isAdminLoggedIn.collectAsState()
   val authSuccessMessage by viewModel.authSuccessMessage.collectAsState()
   val isAiAssistantOpen by viewModel.isAiAssistantOpen.collectAsState()
+  val spinStatus by viewModel.spinStatus.collectAsState()
+  val isSpinPopupOpen by viewModel.isSpinPopupOpen.collectAsState()
 
   val totalCartCount = remember(cartItems) { cartItems.sumOf { it.quantity } }
   val wishlistCount = remember(wishlistItems) { wishlistItems.size }
@@ -60,6 +62,12 @@ fun MainScreen(
   val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
   var loginPrefilledEmail by remember { mutableStateOf("") }
+
+  LaunchedEffect(currentScreen) {
+    if (currentScreen == "main") {
+      viewModel.refreshSpinStatus()
+    }
+  }
 
   LaunchedEffect(authSuccessMessage) {
     authSuccessMessage?.let { msg ->
@@ -71,7 +79,7 @@ fun MainScreen(
   // Screen level back handling
   BackHandler(enabled = currentScreen != "main") {
     when (currentScreen) {
-      "product_detail", "checkout", "admin_portal", "order_confirmation" -> {
+      "product_detail", "checkout", "admin_portal", "order_confirmation", "flash_sale" -> {
         viewModel.currentScreen.value = "main"
       }
       "orders" -> {
@@ -155,6 +163,29 @@ fun MainScreen(
         onNavigateToLogin = { prefilledEmail ->
           loginPrefilledEmail = prefilledEmail
           viewModel.currentScreen.value = "login"
+        }
+      )
+    }
+
+    "flash_sale" -> {
+      FlashSaleScreen(
+        viewModel = viewModel,
+        onBackClick = {
+          viewModel.currentScreen.value = "main"
+          viewModel.selectedTab.value = 0
+        },
+        onProductClick = { viewModel.selectProduct(it) },
+        onCartClick = {
+          viewModel.currentScreen.value = "main"
+          viewModel.selectedTab.value = 3
+        },
+        onWishlistClick = {
+          viewModel.currentScreen.value = "main"
+          viewModel.selectedTab.value = 4
+        },
+        onSearchClick = {
+          viewModel.currentScreen.value = "main"
+          viewModel.selectedTab.value = 2
         }
       )
     }
@@ -270,7 +301,10 @@ fun MainScreen(
             onSearchClick = { viewModel.selectedTab.value = 2 },
             onWishlistClick = { viewModel.selectedTab.value = 4 },
             onCartClick = { viewModel.selectedTab.value = 3 },
-            onNotificationClick = { viewModel.selectedTab.value = 4 }
+            onNotificationClick = {
+              viewModel.selectedTab.value = 4
+              viewModel.openNotificationsInbox()
+            }
           )
         },
         bottomBar = {
@@ -355,8 +389,12 @@ fun MainScreen(
               onCategoryClick = {
                 viewModel.selectedTab.value = 1
               },
-              onViewAllClick = {
-                viewModel.selectedTab.value = 2
+              onViewAllClick = { section ->
+                if (section.equals("Flash Sale", ignoreCase = true)) {
+                  viewModel.currentScreen.value = "flash_sale"
+                } else {
+                  viewModel.selectedTab.value = 2
+                }
               }
             )
 
@@ -394,7 +432,9 @@ fun MainScreen(
             )
           }
 
-          // Floating Comparison Badge (Shown when 1 or more products are added to compare)
+          val showSpinFloatingButton = selectedTab == 0 && spinStatus.enabled && spinStatus.showOnHomepage
+
+          // Floating Comparison Badge (Offset above Spin & Win button when both are visible)
           if (compareProducts.isNotEmpty()) {
             Surface(
               onClick = { viewModel.isCompareModalOpen.value = true },
@@ -403,7 +443,7 @@ fun MainScreen(
               shadowElevation = 6.dp,
               modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 16.dp, bottom = 16.dp)
+                .padding(start = 16.dp, bottom = if (showSpinFloatingButton) 76.dp else 16.dp)
             ) {
               Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -414,6 +454,14 @@ fun MainScreen(
                 Text("Compare (${compareProducts.size})", color = BlackMain, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
               }
             }
+          }
+
+          // Floating Spin & Win Button (Bottom-LEFT above bottom navigation bar on Home tab)
+          if (showSpinFloatingButton) {
+            FloatingSpinAndWinButton(
+              onClick = { viewModel.openSpinPopup() },
+              modifier = Modifier.align(Alignment.BottomStart)
+            )
           }
 
           // Floating AI Assistant Button (Hidden on Cart tab to ensure it never covers the shopping cart or checkout)
@@ -465,6 +513,10 @@ fun MainScreen(
         viewModel.clearCompare()
       }
     )
+  }
+  // Spin & Win Wheel Popup
+  if (isSpinPopupOpen) {
+    SpinAndWinPopup(viewModel = viewModel)
   }
 }
 }

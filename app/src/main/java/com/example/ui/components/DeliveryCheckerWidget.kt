@@ -19,7 +19,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.AppSettings
+import com.example.data.model.DeliveryCalculator
 import com.example.ui.theme.*
+import com.example.util.CurrencyFormatter
 import com.example.util.DeliveryAvailabilityChecker
 import com.example.util.DeliveryEstimate
 
@@ -27,14 +30,18 @@ import com.example.util.DeliveryEstimate
 fun DeliveryCheckerWidget(
   currentOrderAmount: Double = 0.0,
   modifier: Modifier = Modifier,
+  appSettings: AppSettings = AppSettings(),
   initialCity: String = "Karachi",
   onCitySelected: ((String) -> Unit)? = null
 ) {
   var selectedCity by remember { mutableStateOf(initialCity) }
   var isDropdownOpen by remember { mutableStateOf(false) }
 
-  val estimate: DeliveryEstimate = remember(selectedCity, currentOrderAmount) {
-    DeliveryAvailabilityChecker.checkCity(selectedCity, currentOrderAmount)
+  val estimate: DeliveryEstimate = remember(selectedCity, currentOrderAmount, appSettings) {
+    val base = DeliveryAvailabilityChecker.checkCity(selectedCity, currentOrderAmount)
+    val unlocked = DeliveryCalculator.isFreeDeliveryUnlocked(currentOrderAmount, appSettings)
+    val fee = DeliveryCalculator.computeBaseDeliveryFee(currentOrderAmount, appSettings)
+    base.copy(deliveryFee = fee, freeDeliveryEligible = unlocked)
   }
 
   val majorCities = remember { DeliveryAvailabilityChecker.getAllMajorCities() }
@@ -67,7 +74,7 @@ fun DeliveryCheckerWidget(
           shape = RoundedCornerShape(4.dp)
         ) {
           Text(
-            text = "Nationwide COD",
+            text = if (appSettings.isCodEnabled) "Nationwide COD" else "Nationwide Delivery",
             color = GreenStock,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
@@ -146,7 +153,11 @@ fun DeliveryCheckerWidget(
           ) {
             Icon(Icons.Outlined.Payments, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(16.dp))
             Text(
-              text = "Cash on Delivery: Available at Doorstep",
+              text = if (appSettings.isCodEnabled) {
+                "Cash on Delivery: Available at Doorstep (${if (estimate.freeDeliveryEligible) "FREE Delivery" else "Fee: ${CurrencyFormatter.format(appSettings.defaultDeliveryFee)}"})"
+              } else {
+                "Online Payment Available (${if (estimate.freeDeliveryEligible) "FREE Delivery" else "Fee: ${CurrencyFormatter.format(appSettings.defaultDeliveryFee)}"})"
+              },
               color = TextSecondaryDark,
               fontSize = 11.sp
             )
@@ -164,16 +175,21 @@ fun DeliveryCheckerWidget(
             )
           }
 
-          if (currentOrderAmount > 0 && currentOrderAmount < 3000.0) {
-            val needed = 3000.0 - currentOrderAmount
+          if (appSettings.isFreeDeliveryEnabled && currentOrderAmount > 0) {
+            val isUnlocked = DeliveryCalculator.isFreeDeliveryUnlocked(currentOrderAmount, appSettings)
+            val msg = DeliveryCalculator.formatProgressMessage(
+              subtotal = currentOrderAmount,
+              settings = appSettings,
+              currencyFormatter = { amt -> CurrencyFormatter.format(amt) }
+            )
             Surface(
-              color = GoldPrimary.copy(alpha = 0.12f),
+              color = if (isUnlocked) GreenStock.copy(alpha = 0.14f) else GoldPrimary.copy(alpha = 0.12f),
               shape = RoundedCornerShape(6.dp),
               modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             ) {
               Text(
-                text = "✨ Add Rs. ${(needed).toInt()} more to qualify for FREE DELIVERY!",
-                color = GoldLight,
+                text = if (isUnlocked) "✓ $msg" else "✨ $msg",
+                color = if (isUnlocked) GreenStock else GoldLight,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(8.dp)

@@ -34,6 +34,7 @@ import com.example.data.model.CustomerOrder
 import com.example.data.model.OrderItem
 import com.example.data.model.OrderStatus
 import com.example.ui.theme.*
+import com.example.util.CourierTrackingUtils
 import com.example.util.CurrencyFormatter
 import com.example.util.PdfInvoiceGenerator
 import java.text.SimpleDateFormat
@@ -96,6 +97,8 @@ fun AdminEditOrderDialog(
   var area by remember { mutableStateOf(order.area) }
   var deliveryInstructions by remember { mutableStateOf(order.deliveryInstructions) }
   var orderStatus by remember { mutableStateOf(order.orderStatus) }
+  var paymentMethod by remember { mutableStateOf(order.paymentMethod.ifBlank { "Cash on Delivery" }) }
+  var paymentStatus by remember { mutableStateOf(order.paymentStatus.ifBlank { "Pending" }) }
   var deliveryFeeText by remember { mutableStateOf(order.deliveryFee.toInt().toString()) }
   var discountText by remember { mutableStateOf(order.discount.toInt().toString()) }
   var adminLogNote by remember { mutableStateOf("") }
@@ -324,9 +327,47 @@ fun AdminEditOrderDialog(
           }
         }
 
-        // Section 4: COD Financial Adjustments
+        // Section 4: Payment & Financial Adjustments
         item {
-          Text("Charges & COD Settlement", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+          Text("Payment Method & Status", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+          LazyRow(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            items(listOf("Cash on Delivery", "Direct Bank Transfer", "JazzCash", "EasyPaisa")) { method ->
+              val isSel = paymentMethod.equals(method, ignoreCase = true)
+              FilterChip(
+                selected = isSel,
+                onClick = { paymentMethod = method },
+                label = { Text(method, fontSize = 10.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = GoldPrimary,
+                  selectedLabelColor = BlackMain,
+                  containerColor = BlackCard,
+                  labelColor = Color.White
+                )
+              )
+            }
+          }
+          LazyRow(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            items(listOf("Pending", "Pending Verification", "Paid", "Refunded")) { pStatus ->
+              val isSel = paymentStatus.equals(pStatus, ignoreCase = true)
+              FilterChip(
+                selected = isSel,
+                onClick = { paymentStatus = pStatus },
+                label = { Text(pStatus, fontSize = 10.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = GreenStock,
+                  selectedLabelColor = Color.White,
+                  containerColor = BlackCard,
+                  labelColor = Color.White
+                )
+              )
+            }
+          }
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedTextField(
               value = deliveryFeeText,
@@ -371,7 +412,7 @@ fun AdminEditOrderDialog(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically
             ) {
-              Text("Updated Total COD Payable:", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+              Text("Updated Total Payable ($paymentMethod):", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
               Text(CurrencyFormatter.format(grandTotal), color = GoldPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
             }
           }
@@ -391,6 +432,8 @@ fun AdminEditOrderDialog(
               area = area.trim(),
               deliveryInstructions = deliveryInstructions.trim(),
               orderStatus = orderStatus,
+              paymentMethod = paymentMethod,
+              paymentStatus = paymentStatus,
               items = editableItems.toList(),
               subtotal = subtotal,
               deliveryFee = effectiveDeliveryFee,
@@ -414,18 +457,27 @@ fun AdminEditOrderDialog(
 }
 
 /**
- * Professional printable and shareable Tax Invoice Dialog with luxury Arshad Collection branding.
+ * Official printable and shareable Tax Invoice Dialog with Order ID, Courier Name,
+ * Tracking ID, and a direct clickable courier tracking website link.
  */
 @Composable
 fun AdminInvoiceDialog(
   order: CustomerOrder,
   onDismiss: () -> Unit
 ) {
+  OrderInvoiceDialog(order = order, onDismiss = onDismiss)
+}
+
+@Composable
+fun OrderInvoiceDialog(
+  order: CustomerOrder,
+  onDismiss: () -> Unit
+) {
   val context = LocalContext.current
   val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH) }
   val formattedDate = remember(order.createdAt) { dateFormatter.format(Date(order.createdAt)) }
-  val uniqueInvoiceUrl = "https://arshadcollection.store/invoice/${order.orderNumber}"
-  val uniqueTrackUrl = "https://arshadcollection.store/track/${order.orderNumber}?phone=${order.phone}"
+  val normalizedTrackUrl = remember(order.trackingUrl) { CourierTrackingUtils.normalizeTrackingUrl(order.trackingUrl) }
+  val hasValidTrackingUrl = remember(normalizedTrackUrl) { CourierTrackingUtils.isValidTrackingUrl(normalizedTrackUrl) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -440,7 +492,8 @@ fun AdminInvoiceDialog(
           ArshadBrandLogo(size = 32)
           Column {
             Text("Tax Invoice", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text("INV-${order.orderNumber}", color = TextSecondaryDark, fontSize = 11.sp)
+            Text("Order ID: ${order.orderNumber}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text("INV-${order.orderNumber}", color = TextSecondaryDark, fontSize = 10.sp)
           }
         }
         IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
@@ -453,7 +506,7 @@ fun AdminInvoiceDialog(
         modifier = Modifier.fillMaxWidth().heightIn(max = 500.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
-        // 1. Official Header & Store Credential
+        // 1. Official Header & Order ID Banner
         item {
           Card(
             modifier = Modifier.fillMaxWidth(),
@@ -488,6 +541,20 @@ fun AdminInvoiceDialog(
                   )
                 }
               }
+              Surface(
+                color = GoldPrimary.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text("Order ID: ${order.orderNumber}", color = GoldPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                  Text("Invoice: INV-${order.orderNumber}", color = Color.White, fontSize = 10.sp)
+                }
+              }
               Text("Style • Quality • Trust", color = TextSecondaryDark, fontSize = 10.sp)
               Text("Official Store: https://arshadcollection.store", color = GoldLight, fontSize = 10.sp)
               Text("WhatsApp: +92 341 3399629 • Email: info@arshadcollection.store", color = TextMutedDark, fontSize = 10.sp)
@@ -496,7 +563,7 @@ fun AdminInvoiceDialog(
           }
         }
 
-        // 2. Bill To & Delivery Destination
+        // 2. Bill To & Courier Details
         item {
           Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Card(
@@ -516,10 +583,96 @@ fun AdminInvoiceDialog(
               colors = CardDefaults.cardColors(containerColor = BlackSurfaceVariant)
             ) {
               Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("CONSIGNMENT DETAILS", color = GoldLight, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("COURIER DETAILS", color = GoldLight, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Text("Method: ${order.paymentMethod}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-                Text("Courier: ${order.courier.ifBlank { "TCS Express" }}", color = TextSecondaryDark, fontSize = 10.sp)
-                Text("AWB: ${order.trackingNumber.ifBlank { "Pending" }}", color = GoldPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(
+                  "Courier: ${order.courier.trim().ifBlank { "Pending" }}",
+                  color = TextSecondaryDark,
+                  fontSize = 10.sp
+                )
+                Text(
+                  "Tracking ID: ${order.trackingNumber.trim().ifBlank { "Pending" }}",
+                  color = GoldPrimary,
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.Bold
+                )
+              }
+            }
+          }
+        }
+
+        // 2b. Direct Clickable Courier Tracking Website Link (if provided)
+        if (hasValidTrackingUrl || order.courier.isNotBlank() || order.trackingNumber.isNotBlank()) {
+          item {
+            Card(
+              modifier = Modifier.fillMaxWidth(),
+              colors = CardDefaults.cardColors(containerColor = BlackCard),
+              border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f))
+            ) {
+              Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text("PARCEL TRACKING INFORMATION", color = GoldLight, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                  if (order.trackingNumber.isNotBlank()) {
+                    Text(
+                      "Copy ID",
+                      color = GoldPrimary,
+                      fontSize = 10.sp,
+                      fontWeight = FontWeight.Bold,
+                      modifier = Modifier.clickable {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Tracking ID", order.trackingNumber))
+                        Toast.makeText(context, "Tracking ID copied!", Toast.LENGTH_SHORT).show()
+                      }
+                    )
+                  }
+                }
+                if (order.courier.isNotBlank()) {
+                  Text("Courier: ${order.courier}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (order.trackingNumber.isNotBlank()) {
+                  Text("Tracking ID / Consignment #: ${order.trackingNumber}", color = GoldPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                if (hasValidTrackingUrl) {
+                  Surface(
+                    onClick = { CourierTrackingUtils.openTrackingWebsite(context, normalizedTrackUrl) },
+                    color = GoldPrimary.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                  ) {
+                    Row(
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                          "Track Parcel on ${order.courier.ifBlank { "Courier Website" }}",
+                          color = GoldPrimary,
+                          fontWeight = FontWeight.Bold,
+                          fontSize = 11.sp
+                        )
+                        Text(
+                          normalizedTrackUrl,
+                          color = GoldLight,
+                          fontSize = 10.sp,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis
+                        )
+                      }
+                      Icon(
+                        Icons.Default.OpenInNew,
+                        contentDescription = "Open Courier Tracking Website",
+                        tint = GoldPrimary,
+                        modifier = Modifier.size(16.dp)
+                      )
+                    }
+                  }
+                }
               }
             }
           }
@@ -575,9 +728,13 @@ fun AdminInvoiceDialog(
                 Text("Delivery Charges", color = TextSecondaryDark, fontSize = 11.sp)
                 Text(if (order.deliveryFee == 0.0) "FREE" else CurrencyFormatter.format(order.deliveryFee), color = Color.White, fontSize = 11.sp)
               }
+              Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Payment Status", color = TextSecondaryDark, fontSize = 11.sp)
+                Text(order.paymentStatus.ifBlank { "Pending" }, color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+              }
               HorizontalDivider(color = BlackDivider, modifier = Modifier.padding(vertical = 4.dp))
               Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Total Cash on Delivery (COD):", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("Total Payable (${order.paymentMethod.ifBlank { "COD" }}):", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 Text(CurrencyFormatter.format(order.total), color = GoldPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
               }
             }
@@ -592,17 +749,16 @@ fun AdminInvoiceDialog(
               colors = CardDefaults.cardColors(containerColor = BlackCard)
             ) {
               Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("ACTIVITY HISTORY & NOTES", color = GoldLight, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("NOTES", color = GoldLight, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Text(order.notes, color = TextSecondaryDark, fontSize = 10.sp)
               }
             }
           }
         }
 
-        // 6. Action Buttons: WhatsApp Share, Print / PDF, Share Link
+        // 6. Action Buttons: WhatsApp Share, Print / PDF, Share PDF
         item {
           Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // WhatsApp 1-Tap Share
             Button(
               onClick = {
                 PdfInvoiceGenerator.shareInvoiceWhatsApp(context, order)
@@ -613,11 +769,10 @@ fun AdminInvoiceDialog(
             ) {
               Icon(Icons.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(modifier = Modifier.width(6.dp))
-              Text("One-Tap WhatsApp Share Invoice", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+              Text("Share Invoice on WhatsApp", fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              // Print / Save PDF
               Button(
                 onClick = {
                   PdfInvoiceGenerator.printPdf(context, order)
@@ -631,7 +786,6 @@ fun AdminInvoiceDialog(
                 Text("Print / PDF", fontWeight = FontWeight.Bold, fontSize = 11.sp)
               }
 
-              // Share PDF File
               OutlinedButton(
                 onClick = {
                   PdfInvoiceGenerator.generateAndShareInvoice(context, order)
@@ -645,23 +799,6 @@ fun AdminInvoiceDialog(
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Share PDF", fontWeight = FontWeight.Bold, fontSize = 11.sp)
               }
-            }
-
-            // Copy Invoice Link
-            OutlinedButton(
-              onClick = {
-                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("Invoice Link", uniqueInvoiceUrl))
-                Toast.makeText(context, "Invoice link copied to clipboard!", Toast.LENGTH_SHORT).show()
-              },
-              colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondaryDark),
-              border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
-              modifier = Modifier.fillMaxWidth().height(36.dp),
-              shape = RoundedCornerShape(8.dp)
-            ) {
-              Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = GoldLight)
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("Copy Secure Invoice Link: $uniqueInvoiceUrl", fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
           }
         }
@@ -731,9 +868,9 @@ fun AdminInvoicesView(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
-        AdminMiniStatCard("Total COD Invoiced", CurrencyFormatter.format(totalInvoicedAmount), GoldPrimary, Modifier.weight(1.3f))
+        AdminMiniStatCard("Total Invoiced", CurrencyFormatter.format(totalInvoicedAmount), GoldPrimary, Modifier.weight(1.3f))
         AdminMiniStatCard("Delivered", "$deliveredInvoices", GreenStock, Modifier.weight(0.9f))
-        AdminMiniStatCard("Pending COD", "$pendingCollection", OrangeWarning, Modifier.weight(0.9f))
+        AdminMiniStatCard("Pending Payment", "$pendingCollection", OrangeWarning, Modifier.weight(0.9f))
       }
     }
 
@@ -808,19 +945,44 @@ fun AdminInvoicesView(
                     )
                   }
                 }
-                Text("Order Date: $dateText", color = TextMutedDark, fontSize = 10.sp)
+                Text("Order ID: ${order.orderNumber} • $dateText", color = TextMutedDark, fontSize = 10.sp)
               }
 
               Column(horizontalAlignment = Alignment.End) {
-                Text("COD Amount", color = TextSecondaryDark, fontSize = 10.sp)
+                Text(order.paymentMethod.ifBlank { "Cash on Delivery" }, color = TextSecondaryDark, fontSize = 10.sp)
                 Text(CurrencyFormatter.format(order.total), fontWeight = FontWeight.ExtraBold, color = GoldPrimary, fontSize = 14.sp)
               }
             }
 
-            // Customer summary
+            // Customer & Courier summary
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
               Text("Customer: ${order.customerName} (${order.phone})", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
               Text(order.city, color = TextSecondaryDark, fontSize = 11.sp)
+            }
+
+            if (order.courier.isNotBlank() || order.trackingNumber.isNotBlank()) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Text(
+                  "Courier: ${order.courier.ifBlank { "Assigned" }} • ID: ${order.trackingNumber.ifBlank { "Pending" }}",
+                  color = GoldLight,
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.SemiBold
+                )
+                val normUrl = CourierTrackingUtils.normalizeTrackingUrl(order.trackingUrl)
+                if (CourierTrackingUtils.isValidTrackingUrl(normUrl)) {
+                  Text(
+                    "Track Link ↗",
+                    color = GoldPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clickable { CourierTrackingUtils.openTrackingWebsite(context, normUrl) }
+                  )
+                }
+              }
             }
 
             // Products summary

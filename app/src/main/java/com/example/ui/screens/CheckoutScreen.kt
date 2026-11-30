@@ -16,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -24,6 +26,7 @@ import com.example.ui.components.ArshadTopBar
 import com.example.ui.components.ProductImageView
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ShopViewModel
+import com.example.util.AdMobInterstitialManager
 import com.example.util.CurrencyFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -32,11 +35,23 @@ fun CheckoutScreen(
   viewModel: ShopViewModel,
   onBackClick: () -> Unit
 ) {
+  val context = LocalContext.current
   val checkoutForm by viewModel.checkoutForm.collectAsState()
   val cartItems by viewModel.cartItems.collectAsState()
   val cartSummary by viewModel.cartSummary.collectAsState()
   val isPlacingOrder by viewModel.isPlacingOrder.collectAsState()
   val orderError by viewModel.orderPlacementError.collectAsState()
+  val appliedSpinCoupon by viewModel.appliedSpinCoupon.collectAsState()
+  val spinCouponInput by viewModel.spinCouponInput.collectAsState()
+  val isSpinCouponValidating by viewModel.isSpinCouponValidating.collectAsState()
+  val spinCouponError by viewModel.spinCouponErrorMessage.collectAsState()
+  val appliedStandardCoupon by viewModel.appliedCouponCode.collectAsState()
+  val appSettings by viewModel.appSettings.collectAsState()
+
+  // Silently preload interstitial ad while customer is in checkout (never shown during checkout)
+  LaunchedEffect(Unit) {
+    AdMobInterstitialManager.preload(context)
+  }
 
   // Major Pakistani Cities
   val pakistaniCities = listOf(
@@ -361,37 +376,229 @@ fun CheckoutScreen(
 
             Divider(color = BlackDivider)
 
+            val hasAnyGateway = appSettings.isCodEnabled ||
+              appSettings.isBankTransferEnabled ||
+              appSettings.isJazzCashEnabled ||
+              appSettings.isEasyPaisaEnabled
+            val showCod = appSettings.isCodEnabled || !hasAnyGateway
+
             // 1. Cash on Delivery
-            PaymentOptionRow(
-              title = "Cash on Delivery (COD)",
-              subtitle = "Pay cash in PKR when courier arrives at your doorstep across Pakistan.",
-              isSelected = checkoutForm.paymentMethod == "Cash on Delivery",
-              onSelect = { viewModel.checkoutForm.value = checkoutForm.copy(paymentMethod = "Cash on Delivery") }
-            )
+            if (showCod) {
+              PaymentOptionRow(
+                title = "Cash on Delivery (COD)",
+                subtitle = "Pay cash in PKR when courier arrives at your doorstep across Pakistan.",
+                isSelected = checkoutForm.paymentMethod == "Cash on Delivery",
+                modifier = Modifier.testTag("payment_option_cod"),
+                onSelect = { viewModel.checkoutForm.value = checkoutForm.copy(paymentMethod = "Cash on Delivery") }
+              )
+            }
 
             // 2. Direct Bank Transfer
-            PaymentOptionRow(
-              title = "Direct Bank Transfer (Meezan / HBL / UBL)",
-              subtitle = "Transfer to Arshad Collection business account. Account details provided on confirmation.",
-              isSelected = checkoutForm.paymentMethod == "Direct Bank Transfer",
-              onSelect = { viewModel.checkoutForm.value = checkoutForm.copy(paymentMethod = "Direct Bank Transfer") }
-            )
+            if (appSettings.isBankTransferEnabled) {
+              val bankHeader = if (appSettings.bankName.isNotBlank()) {
+                "Direct Bank Transfer (${appSettings.bankName})"
+              } else {
+                "Direct Bank Transfer"
+              }
+              val bankDetails = buildList {
+                if (appSettings.bankAccountTitle.isNotBlank()) add("Title: ${appSettings.bankAccountTitle}")
+                if (appSettings.bankAccountNumber.isNotBlank()) add("A/C: ${appSettings.bankAccountNumber}")
+                if (appSettings.bankIban.isNotBlank()) add("IBAN: ${appSettings.bankIban}")
+                if (appSettings.paymentInstructions.isNotBlank()) add(appSettings.paymentInstructions)
+              }.joinToString(" • ").ifBlank {
+                "Transfer to Arshad Collection business account. Account details provided on confirmation."
+              }
+              PaymentOptionRow(
+                title = bankHeader,
+                subtitle = bankDetails,
+                isSelected = checkoutForm.paymentMethod == "Direct Bank Transfer",
+                modifier = Modifier.testTag("payment_option_bank"),
+                onSelect = { viewModel.checkoutForm.value = checkoutForm.copy(paymentMethod = "Direct Bank Transfer") }
+              )
+            }
 
             // 3. JazzCash
-            PaymentOptionRow(
-              title = "JazzCash (0341-3399629)",
-              subtitle = "Send payment to 0341-3399629 (Arshad Collection). WhatsApp screenshot for instant verification.",
-              isSelected = checkoutForm.paymentMethod == "JazzCash",
-              onSelect = { viewModel.checkoutForm.value = checkoutForm.copy(paymentMethod = "JazzCash") }
-            )
+            if (appSettings.isJazzCashEnabled) {
+              val jcNum = appSettings.jazzCashNumber.ifBlank { appSettings.whatsappNumber.ifBlank { "0341-3399629" } }
+              val jcTitle = appSettings.jazzCashAccountTitle.ifBlank { "Arshad Collection" }
+              val jcInstr = appSettings.paymentInstructions.ifBlank { "WhatsApp screenshot for instant verification." }
+              PaymentOptionRow(
+                title = "JazzCash ($jcNum)",
+                subtitle = "Send payment to $jcNum ($jcTitle). $jcInstr",
+                isSelected = checkoutForm.paymentMethod == "JazzCash",
+                modifier = Modifier.testTag("payment_option_jazzcash"),
+                onSelect = { viewModel.checkoutForm.value = checkoutForm.copy(paymentMethod = "JazzCash") }
+              )
+            }
 
             // 4. EasyPaisa
-            PaymentOptionRow(
-              title = "EasyPaisa (0341-3399629)",
-              subtitle = "Send payment to 0341-3399629 (Arshad Collection). WhatsApp screenshot for instant verification.",
-              isSelected = checkoutForm.paymentMethod == "EasyPaisa",
-              onSelect = { viewModel.checkoutForm.value = checkoutForm.copy(paymentMethod = "EasyPaisa") }
-            )
+            if (appSettings.isEasyPaisaEnabled) {
+              val epNum = appSettings.easyPaisaNumber.ifBlank { appSettings.whatsappNumber.ifBlank { "0341-3399629" } }
+              val epTitle = appSettings.easyPaisaAccountTitle.ifBlank { "Arshad Collection" }
+              val epInstr = appSettings.paymentInstructions.ifBlank { "WhatsApp screenshot for instant verification." }
+              PaymentOptionRow(
+                title = "EasyPaisa ($epNum)",
+                subtitle = "Send payment to $epNum ($epTitle). $epInstr",
+                isSelected = checkoutForm.paymentMethod == "EasyPaisa",
+                modifier = Modifier.testTag("payment_option_easypaisa"),
+                onSelect = { viewModel.checkoutForm.value = checkoutForm.copy(paymentMethod = "EasyPaisa") }
+              )
+            }
+          }
+        }
+      }
+
+      // 3.5 Spin & Win Coupon
+      item {
+        Card(
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("spin_coupon_card"),
+          colors = CardDefaults.cardColors(containerColor = BlackCard),
+          border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (appliedSpinCoupon != null) GoldPrimary else BlackCardBorder
+          ),
+          shape = RoundedCornerShape(12.dp)
+        ) {
+          Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              Icon(imageVector = Icons.Outlined.CardGiftcard, contentDescription = null, tint = GoldPrimary)
+              Text("Spin & Win coupon", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            }
+
+            Divider(color = BlackDivider)
+
+            val activeSpin = appliedSpinCoupon
+            if (activeSpin != null) {
+              Surface(
+                color = GoldPrimary.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(8.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("spin_coupon_applied_banner")
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                  ) {
+                    Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
+                    Column {
+                      Text(
+                        text = "Code '${activeSpin.code}' applied",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                      )
+                      Text(
+                        text = if (activeSpin.isFreeDelivery) {
+                          "Free shipping unlocked (product prices unchanged)"
+                        } else {
+                          "Product discount: - ${CurrencyFormatter.format(activeSpin.discount)}"
+                        },
+                        color = GreenStock,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                      )
+                    }
+                  }
+
+                  Text(
+                    text = "Remove",
+                    color = RedDiscount,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                      .clickable { viewModel.removeSpinCoupon() }
+                      .padding(horizontal = 6.dp, vertical = 4.dp)
+                      .testTag("spin_coupon_remove_button")
+                  )
+                }
+              }
+            } else {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                OutlinedTextField(
+                  value = spinCouponInput,
+                  onValueChange = {
+                    viewModel.spinCouponInput.value = it
+                    if (spinCouponError != null) {
+                      viewModel.spinCouponErrorMessage.value = null
+                    }
+                  },
+                  placeholder = { Text("Enter Spin & Win coupon", fontSize = 13.sp) },
+                  singleLine = true,
+                  enabled = !isSpinCouponValidating,
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("spin_coupon_input"),
+                  shape = RoundedCornerShape(8.dp),
+                  colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = GoldPrimary,
+                    unfocusedBorderColor = BlackCardBorder,
+                    focusedContainerColor = BlackSurfaceVariant,
+                    unfocusedContainerColor = BlackSurfaceVariant,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White
+                  )
+                )
+
+                Button(
+                  onClick = { viewModel.applySpinCoupon(spinCouponInput) },
+                  enabled = !isSpinCouponValidating && spinCouponInput.isNotBlank(),
+                  shape = RoundedCornerShape(8.dp),
+                  colors = ButtonDefaults.buttonColors(
+                    containerColor = GoldPrimary,
+                    contentColor = BlackMain
+                  ),
+                  modifier = Modifier
+                    .height(52.dp)
+                    .testTag("spin_coupon_apply_button")
+                ) {
+                  if (isSpinCouponValidating) {
+                    CircularProgressIndicator(color = BlackMain, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                  } else {
+                    Text("Apply", fontWeight = FontWeight.Bold)
+                  }
+                }
+              }
+
+              if (appliedStandardCoupon.isNotBlank()) {
+                Text(
+                  text = "Standard voucher '$appliedStandardCoupon' is currently applied. Applying a Spin & Win coupon replaces it (one coupon per order).",
+                  color = TextSecondaryDark,
+                  fontSize = 11.sp
+                )
+              }
+            }
+
+            if (!spinCouponError.isNullOrBlank()) {
+              Text(
+                text = spinCouponError ?: "",
+                color = RedDiscount,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.testTag("spin_coupon_error")
+              )
+            }
           }
         }
       }
@@ -440,12 +647,22 @@ fun CheckoutScreen(
 
             SummaryRow("Subtotal", CurrencyFormatter.format(cartSummary.subtotal))
             if (cartSummary.discount > 0) {
-              SummaryRow("Coupon Discount", "- ${CurrencyFormatter.format(cartSummary.discount)}", valueColor = GreenStock)
+              val discountLabel = if (appliedSpinCoupon != null) {
+                "Spin & Win Coupon (${appliedSpinCoupon?.code})"
+              } else {
+                "Coupon Discount"
+              }
+              SummaryRow(discountLabel, "- ${CurrencyFormatter.format(cartSummary.discount)}", valueColor = GreenStock)
             }
             if (cartSummary.giftWrapFee > 0) {
               SummaryRow("Luxury Gift Wrapping", "+ ${CurrencyFormatter.format(cartSummary.giftWrapFee)}", valueColor = GoldLight)
             }
-            SummaryRow("Delivery Fee", if (cartSummary.deliveryFee == 0.0) "FREE" else CurrencyFormatter.format(cartSummary.deliveryFee), valueColor = if (cartSummary.deliveryFee == 0.0) GreenStock else Color.White)
+            val deliveryLabelValue = when {
+              appliedSpinCoupon?.isFreeDelivery == true && cartSummary.deliveryFee == 0.0 -> "FREE (Spin & Win)"
+              cartSummary.deliveryFee == 0.0 -> "FREE"
+              else -> CurrencyFormatter.format(cartSummary.deliveryFee)
+            }
+            SummaryRow("Delivery Fee", deliveryLabelValue, valueColor = if (cartSummary.deliveryFee == 0.0) GreenStock else Color.White)
 
             Divider(color = BlackDivider)
 
@@ -468,6 +685,7 @@ fun PaymentOptionRow(
   title: String,
   subtitle: String,
   isSelected: Boolean,
+  modifier: Modifier = Modifier,
   onSelect: () -> Unit
 ) {
   Surface(
@@ -475,7 +693,7 @@ fun PaymentOptionRow(
     shape = RoundedCornerShape(8.dp),
     color = if (isSelected) GoldPrimary.copy(alpha = 0.12f) else BlackSurfaceVariant,
     border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) GoldPrimary else BlackCardBorder),
-    modifier = Modifier.fillMaxWidth()
+    modifier = modifier.fillMaxWidth()
   ) {
     Row(
       modifier = Modifier.padding(12.dp),

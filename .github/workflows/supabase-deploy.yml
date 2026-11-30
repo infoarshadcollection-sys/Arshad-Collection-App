@@ -1,0 +1,202 @@
+name: Deploy Supabase Migrations & Edge Functions
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'supabase/**'
+      - 'scripts/deploy-and-verify.ps1'
+      - '.github/workflows/supabase-deploy.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: supabase-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-supabase:
+    runs-on: ubuntu-latest
+    env:
+      DEFAULT_PROJECT_REF: mqpssfovovuhfkqhytpg
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Audit client code for server secret leaks
+        run: |
+          if grep -rnE "SERVICE_ROLE_KEY|SUPABASE_DB_URL|SUPABASE_ACCESS_TOKEN|AUTO_MIGRATE_DEPLOY_SECRET|Copy SQL|View SQL" app/src/main .env.example; then
+            echo "ERROR: Server secret or forbidden manual SQL string detected in client files."
+            exit 1
+          fi
+          echo "OK: Client sources and .env.example contain no server secrets."
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Validate Required GitHub Secrets
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          AUTO_MIGRATE_DEPLOY_SECRET: ${{ secrets.AUTO_MIGRATE_DEPLOY_SECRET }}
+        run: |
+          missing=0
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "::error::Missing GitHub Secret: SUPABASE_ACCESS_TOKEN"
+            missing=1
+          fi
+          if [ -z "$SUPABASE_DB_PASSWORD" ]; then
+            echo "::error::Missing GitHub Secret: SUPABASE_DB_PASSWORD (required for supabase link & db push)"
+            missing=1
+          fi
+          if [ -z "$AUTO_MIGRATE_DEPLOY_SECRET" ]; then
+            echo "::error::Missing GitHub Secret: AUTO_MIGRATE_DEPLOY_SECRET (required so CI authenticates against verify_jwt=false Edge Functions)"
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Link Project mqpssfovovuhfkqhytpg & Push Pending SQL Migrations
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'mqpssfovovuhfkqhytpg' }}
+        run: |
+          supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+          supabase db push
+          supabase migration list
+
+      - name: Configure Server-Side Edge Function Secrets
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'mqpssfovovuhfkqhytpg' }}
+          AUTO_MIGRATE_DEPLOY_SECRET: ${{ secrets.AUTO_MIGRATE_DEPLOY_SECRET }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          ARSHAD_ADMIN_EMAIL: ${{ secrets.ARSHAD_ADMIN_EMAIL }}
+        run: |
+          supabase secrets set "AUTO_MIGRATE_DEPLOY_SECRET=$AUTO_MIGRATE_DEPLOY_SECRET" --project-ref "$PROJECT_REF"
+          if [ -n "$SUPABASE_DB_URL" ]; then
+            supabase secrets set "SUPABASE_DB_URL=$SUPABASE_DB_URL" --project-ref "$PROJECT_REF"
+          fi
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            supabase secrets set "FIREBASE_SERVICE_ACCOUNT_JSON=$FIREBASE_SERVICE_ACCOUNT_JSON" --project-ref "$PROJECT_REF"
+          fi
+          if [ -n "$ARSHAD_ADMIN_EMAIL" ]; then
+            supabase secrets set "ARSHAD_ADMIN_EMAIL=$ARSHAD_ADMIN_EMAIL" --project-ref "$PROJECT_REF"
+          fi
+
+      - name: Deploy Edge Functions (auto-migrate-sync, send-push-notification & firebase-auth-bridge)
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'mqpssfovovuhfkqhytpg' }}
+        run: |
+          supabase functions deploy auto-migrate-sync --no-verify-jwt --project-ref "$PROJECT_REF"
+          supabase functions deploy send-push-notification --no-verify-jwt --project-ref "$PROJECT_REF"
+          supabase functions deploy firebase-auth-bridge --no-verify-jwt --project-ref "$PROJECT_REF"
+
+      - name: Verify Unauthenticated Requests Are Rejected (HTTP 401/403)
+        env:
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'mqpssfovovuhfkqhytpg' }}
+        run: |
+          base="https://${PROJECT_REF}.supabase.co"
+          code_mig=$(curl -s -o /tmp/unauth_mig.json -w "%{http_code}" -X POST "$base/functions/v1/auto-migrate-sync" \
+            -H "Content-Type: application/json" -d '{"action":"auto_heal"}')
+          echo "Unauthenticated auto-migrate-sync HTTP $code_mig: $(cat /tmp/unauth_mig.json)"
+          if [ "$code_mig" != "401" ] && [ "$code_mig" != "403" ]; then
+            echo "::error::SECURITY FAILURE: auto-migrate-sync accepted unauthenticated request (HTTP $code_mig)."
+            exit 1
+          fi
+
+          code_push=$(curl -s -o /tmp/unauth_push.json -w "%{http_code}" -X POST "$base/functions/v1/send-push-notification" \
+            -H "Content-Type: application/json" -d '{"title":"SecurityProbe","message":"ShouldReject"}')
+          echo "Unauthenticated send-push-notification HTTP $code_push: $(cat /tmp/unauth_push.json)"
+          if [ "$code_push" != "401" ] && [ "$code_push" != "403" ]; then
+            echo "::error::SECURITY FAILURE: send-push-notification accepted unauthenticated request (HTTP $code_push)."
+            exit 1
+          fi
+
+          code_bridge=$(curl -s -o /tmp/unauth_bridge.json -w "%{http_code}" -X POST "$base/functions/v1/firebase-auth-bridge" \
+            -H "Content-Type: application/json" -d '{}')
+          echo "Unauthenticated firebase-auth-bridge HTTP $code_bridge: $(cat /tmp/unauth_bridge.json)"
+          if [ "$code_bridge" != "401" ] && [ "$code_bridge" != "403" ] && [ "$code_bridge" != "503" ]; then
+            echo "::error::SECURITY FAILURE: firebase-auth-bridge accepted unauthenticated request (HTTP $code_bridge)."
+            exit 1
+          fi
+
+      - name: Trigger Authenticated Auto-Heal & Schema Verification
+        env:
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'mqpssfovovuhfkqhytpg' }}
+          AUTO_MIGRATE_DEPLOY_SECRET: ${{ secrets.AUTO_MIGRATE_DEPLOY_SECRET }}
+        run: |
+          base="https://${PROJECT_REF}.supabase.co"
+          curl -fsSL -X POST "$base/functions/v1/auto-migrate-sync" \
+            -H "Content-Type: application/json" \
+            -H "x-deploy-secret: $AUTO_MIGRATE_DEPLOY_SECRET" \
+            -d '{"action":"auto_heal","reason":"github_actions_deploy"}' | tee /tmp/heal.json
+
+          curl -fsSL -X POST "$base/functions/v1/auto-migrate-sync" \
+            -H "Content-Type: application/json" \
+            -H "x-deploy-secret: $AUTO_MIGRATE_DEPLOY_SECRET" \
+            -d '{"action":"verify"}' | tee /tmp/verify.json
+
+          python3 -c '
+          import json, sys
+          with open("/tmp/verify.json") as f:
+              data = json.load(f)
+          if not data.get("ok"):
+              print("Verification failed:", json.dumps(data, indent=2))
+              sys.exit(1)
+          print("OK: All core tables & columns verified:", len(data.get("verified_tables", [])), "tables")
+          '
+
+      - name: Verify Live REST Endpoints & RLS Policies
+        env:
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'mqpssfovovuhfkqhytpg' }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "::warning::SUPABASE_ANON_KEY secret not set; skipping anon REST read & RLS write checks."
+            exit 0
+          fi
+          base="https://${PROJECT_REF}.supabase.co"
+          check_rest() {
+            local label="$1"
+            local path="$2"
+            code=$(curl -s -o /tmp/rest_out.json -w "%{http_code}" "$base$path" \
+              -H "apikey: $SUPABASE_ANON_KEY" \
+              -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+            echo "$label -> HTTP $code"
+            if [ "$code" != "200" ]; then
+              cat /tmp/rest_out.json
+              exit 1
+            fi
+          }
+          check_rest "flash_sales" "/rest/v1/flash_sales?select=id,title,start_time_ms,end_time_ms,is_manually_active,status,items_json&limit=1"
+          check_rest "banners" "/rest/v1/banners?select=id,title,subtitle,button_text,target_category,link_url,sort_order,is_active&limit=1"
+          check_rest "products (Website Sync)" "/rest/v1/products?select=id,name,slug,category_id,price,stock,is_active&limit=1"
+          check_rest "categories (Website Sync)" "/rest/v1/categories?select=id,name,slug,sort_order,is_active&limit=1"
+
+          # Verify orders endpoint exists (no PGRST205/PGRST204; RLS may return 200 [] or 401/403)
+          orders_code=$(curl -s -o /tmp/orders_out.json -w "%{http_code}" "$base/rest/v1/orders?select=order_number,status&limit=1" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+          echo "orders -> HTTP $orders_code"
+          if [ "$orders_code" = "404" ] || [ "$orders_code" = "400" ]; then
+            cat /tmp/orders_out.json
+            exit 1
+          fi
+
+          # Verify anonymous writes to banners are blocked by RLS (401/403)
+          anon_write_code=$(curl -s -o /tmp/anon_write.json -w "%{http_code}" -X POST "$base/rest/v1/banners" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{"title":"UnauthorizedProbe"}')
+          echo "Anonymous POST banners (must fail RLS) -> HTTP $anon_write_code"
+          if [ "$anon_write_code" = "200" ] || [ "$anon_write_code" = "201" ]; then
+            echo "::error::RLS FAILURE: anonymous user could insert into banners."
+            exit 1
+          fi

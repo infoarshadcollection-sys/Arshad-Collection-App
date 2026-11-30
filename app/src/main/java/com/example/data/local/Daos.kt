@@ -11,6 +11,9 @@ interface ProductDao {
   @Query("SELECT * FROM products ORDER BY id DESC")
   fun getAllProductsAdmin(): Flow<List<ProductEntity>>
 
+  @Query("SELECT * FROM products ORDER BY id DESC")
+  suspend fun getAllProductsAdminSyncCompat(): List<ProductEntity>
+
   @Query("SELECT * FROM products WHERE id = :id")
   suspend fun getProductById(id: Long): ProductEntity?
 
@@ -67,6 +70,23 @@ interface ProductDao {
 
   @Query("DELETE FROM products")
   suspend fun clearAllProducts()
+
+  @Transaction
+  suspend fun reconcileRemoteProducts(remoteEntities: List<ProductEntity>) {
+    val remoteIds = remoteEntities.map { it.id }.toSet()
+    val remoteSupaIds = remoteEntities.map { it.supabaseId }.filter { it.isNotBlank() }.toSet()
+    val existing = getAllProductsAdminSyncCompat()
+    existing.forEach { local ->
+      val matchesId = local.id in remoteIds
+      val matchesSupa = local.supabaseId.isNotBlank() && local.supabaseId in remoteSupaIds
+      if (!matchesId || (!matchesSupa && local.supabaseId.isNotBlank())) {
+        deleteProductById(local.id)
+      }
+    }
+    if (remoteEntities.isNotEmpty()) {
+      insertAll(remoteEntities)
+    }
+  }
 }
 
 @Dao
@@ -95,8 +115,25 @@ interface CategoryDao {
   @Query("DELETE FROM categories WHERE id IN ('gadgets', 'sports')")
   suspend fun purgeUnwantedCategories(): Int
 
+  @Query("SELECT * FROM categories ORDER BY sortOrder ASC")
+  suspend fun getAllCategoriesSync(): List<CategoryEntity>
+
   @Query("DELETE FROM categories")
   suspend fun clearAllCategories()
+
+  @Transaction
+  suspend fun reconcileRemoteCategories(remoteEntities: List<CategoryEntity>) {
+    val remoteIds = remoteEntities.map { it.id }.toSet()
+    val existing = getAllCategoriesSync()
+    existing.forEach { local ->
+      if (local.id !in remoteIds) {
+        deleteCategoryById(local.id)
+      }
+    }
+    if (remoteEntities.isNotEmpty()) {
+      insertAll(remoteEntities)
+    }
+  }
 }
 
 @Dao
@@ -170,6 +207,12 @@ interface OrderDao {
   @Query("UPDATE orders SET orderStatus = :status, trackingNumber = :trackingNumber, courier = :courier WHERE id = :id")
   suspend fun updateOrderStatusAndTracking(id: Long, status: String, trackingNumber: String, courier: String)
 
+  @Query("UPDATE orders SET courier = :courier, trackingNumber = :trackingNumber, trackingUrl = :trackingUrl WHERE id = :id")
+  suspend fun updateCourierDetails(id: Long, courier: String, trackingNumber: String, trackingUrl: String)
+
+  @Query("UPDATE orders SET orderStatus = :status, courier = :courier, trackingNumber = :trackingNumber, trackingUrl = :trackingUrl WHERE id = :id")
+  suspend fun updateCourierDetailsAndStatus(id: Long, status: String, courier: String, trackingNumber: String, trackingUrl: String)
+
   @Query("UPDATE orders SET orderStatus = :status, trackingNumber = :trackingNumber, courier = :courier, currentLocation = :currentLocation, nextDestination = :nextDestination, locationDetails = :locationDetails, shipmentNotes = :shipmentNotes, estimatedDeliveryDate = :estimatedDeliveryDate, shipmentHistoryJson = :shipmentHistoryJson WHERE id = :id")
   suspend fun updateOrderShipmentDetails(
     id: Long,
@@ -192,6 +235,12 @@ interface OrderDao {
 
   @Query("DELETE FROM orders WHERE id = :id")
   suspend fun deleteOrder(id: Long)
+
+  @Query("SELECT * FROM orders ORDER BY createdAt DESC")
+  suspend fun getAllOrdersSync(): List<OrderEntity>
+
+  @Query("DELETE FROM orders WHERE orderNumber = :orderNumber")
+  suspend fun deleteOrderByNumber(orderNumber: String)
 
   @Query("DELETE FROM orders WHERE id IN (:ids)")
   suspend fun deleteOrders(ids: List<Long>)
@@ -235,11 +284,29 @@ interface ReviewDao {
   @Query("SELECT * FROM reviews ORDER BY createdAt DESC")
   fun getAllReviewsAdmin(): Flow<List<ReviewEntity>>
 
+  @Query("SELECT * FROM reviews ORDER BY createdAt DESC")
+  suspend fun getAllReviewsSync(): List<ReviewEntity>
+
+  @Query("SELECT * FROM reviews WHERE id = :id LIMIT 1")
+  suspend fun getReviewById(id: Long): ReviewEntity?
+
+  @Query("SELECT * FROM reviews WHERE remoteId = :remoteId LIMIT 1")
+  suspend fun getReviewByRemoteId(remoteId: String): ReviewEntity?
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertReview(review: ReviewEntity)
 
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertReviewReturningId(review: ReviewEntity): Long
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(reviews: List<ReviewEntity>)
+
   @Query("UPDATE reviews SET isApproved = :approved WHERE id = :id")
   suspend fun updateReviewApproval(id: Long, approved: Boolean)
+
+  @Query("UPDATE reviews SET remoteId = :remoteId WHERE id = :id")
+  suspend fun updateRemoteId(id: Long, remoteId: String)
 
   @Query("DELETE FROM reviews WHERE id = :id")
   suspend fun deleteReview(id: Long)
@@ -265,20 +332,46 @@ interface CouponDao {
   @Update
   suspend fun updateCoupon(coupon: CouponEntity)
 
+  @Query("SELECT * FROM coupons ORDER BY code ASC")
+  suspend fun getAllCouponsSync(): List<CouponEntity>
+
   @Query("DELETE FROM coupons WHERE code = :code")
   suspend fun deleteCoupon(code: String)
+
+  @Transaction
+  suspend fun reconcileRemoteCoupons(remoteEntities: List<CouponEntity>) {
+    val remoteCodes = remoteEntities.map { it.code.uppercase() }.toSet()
+    val existing = getAllCouponsSync()
+    existing.forEach { local ->
+      if (local.code.uppercase() !in remoteCodes) {
+        deleteCoupon(local.code)
+      }
+    }
+    if (remoteEntities.isNotEmpty()) {
+      insertAll(remoteEntities)
+    }
+  }
 }
 
 @Dao
 interface BannerDao {
-  @Query("SELECT * FROM banners WHERE isActive = 1 ORDER BY id ASC")
+  @Query("SELECT * FROM banners WHERE isActive = 1 ORDER BY sortOrder ASC, id ASC")
   fun getActiveBanners(): Flow<List<BannerEntity>>
 
-  @Query("SELECT * FROM banners ORDER BY id ASC")
+  @Query("SELECT * FROM banners ORDER BY sortOrder ASC, id ASC")
   fun getAllBannersAdmin(): Flow<List<BannerEntity>>
 
+  @Query("SELECT * FROM banners ORDER BY sortOrder ASC, id ASC")
+  suspend fun getAllBannersSync(): List<BannerEntity>
+
+  @Query("SELECT * FROM banners WHERE id = :id LIMIT 1")
+  suspend fun getBannerById(id: Long): BannerEntity?
+
+  @Query("SELECT * FROM banners WHERE remoteId = :remoteId LIMIT 1")
+  suspend fun getBannerByRemoteId(remoteId: String): BannerEntity?
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
-  suspend fun insertBanner(banner: BannerEntity)
+  suspend fun insertBanner(banner: BannerEntity): Long
 
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertAll(banners: List<BannerEntity>)
@@ -288,6 +381,26 @@ interface BannerDao {
 
   @Query("DELETE FROM banners WHERE id = :id")
   suspend fun deleteBanner(id: Long)
+
+  @Query("DELETE FROM banners WHERE remoteId = :remoteId")
+  suspend fun deleteBannerByRemoteId(remoteId: String)
+
+  @Transaction
+  suspend fun reconcileRemoteBanners(remoteEntities: List<BannerEntity>) {
+    val remoteIds = remoteEntities.map { it.remoteId }.filter { it.isNotBlank() }.toSet()
+    val remoteRowIds = remoteEntities.map { it.id }.filter { it > 0L }.toSet()
+    val existing = getAllBannersSync()
+    existing.forEach { local ->
+      val keepByRemote = local.remoteId.isNotBlank() && local.remoteId in remoteIds
+      val keepById = local.id > 0L && local.id in remoteRowIds && local.remoteId.isBlank()
+      if (!keepByRemote && !keepById) {
+        deleteBanner(local.id)
+      }
+    }
+    if (remoteEntities.isNotEmpty()) {
+      insertAll(remoteEntities)
+    }
+  }
 }
 
 @Dao
@@ -295,14 +408,23 @@ interface NotificationDao {
   @Query("SELECT * FROM notifications ORDER BY timestamp DESC")
   fun getAllNotifications(): Flow<List<NotificationEntity>>
 
+  @Query("SELECT * FROM notifications WHERE id = :id LIMIT 1")
+  suspend fun getNotificationById(id: Long): NotificationEntity?
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
-  suspend fun insertNotification(notification: NotificationEntity)
+  suspend fun insertNotification(notification: NotificationEntity): Long
 
   @Query("UPDATE notifications SET isRead = 1 WHERE id = :id")
   suspend fun markAsRead(id: Long)
 
+  @Query("UPDATE notifications SET isRead = 1")
+  suspend fun markAllAsRead()
+
   @Query("SELECT COUNT(*) FROM notifications WHERE title = :title AND message = :message AND timestamp > :recentThreshold")
   suspend fun countRecentDuplicates(title: String, message: String, recentThreshold: Long): Int
+
+  @Query("SELECT COUNT(*) FROM notifications WHERE (:remoteId != '' AND remoteId = :remoteId) OR (:dedupKey != '' AND dedupKey = :dedupKey)")
+  suspend fun countByRemoteOrDedupKey(remoteId: String, dedupKey: String): Int
 
   @Query("DELETE FROM notifications WHERE id = :id")
   suspend fun deleteNotificationById(id: Long)
@@ -360,12 +482,27 @@ interface UserDao {
 
   @Query("SELECT COUNT(*) FROM users")
   suspend fun getUserCount(): Int
+
+  @Query("SELECT * FROM users ORDER BY createdAt DESC")
+  fun getAllUsersFlow(): Flow<List<UserEntity>>
+
+  @Query("SELECT * FROM users ORDER BY createdAt DESC")
+  suspend fun getAllUsersSync(): List<UserEntity>
 }
 
 @Dao
 interface ReturnExchangeDao {
   @Query("SELECT * FROM return_exchange_requests ORDER BY createdAt DESC")
   fun getAllRequests(): Flow<List<ReturnExchangeEntity>>
+
+  @Query("SELECT * FROM return_exchange_requests ORDER BY createdAt DESC")
+  suspend fun getAllRequestsSync(): List<ReturnExchangeEntity>
+
+  @Query("SELECT * FROM return_exchange_requests WHERE id = :id LIMIT 1")
+  suspend fun getRequestById(id: Long): ReturnExchangeEntity?
+
+  @Query("SELECT * FROM return_exchange_requests WHERE remoteId = :remoteId LIMIT 1")
+  suspend fun getRequestByRemoteId(remoteId: String): ReturnExchangeEntity?
 
   @Query("SELECT * FROM return_exchange_requests WHERE LOWER(TRIM(customerEmail)) = LOWER(TRIM(:email)) ORDER BY createdAt DESC")
   fun getRequestsByEmail(email: String): Flow<List<ReturnExchangeEntity>>
@@ -376,20 +513,72 @@ interface ReturnExchangeDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertRequest(request: ReturnExchangeEntity): Long
 
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(requests: List<ReturnExchangeEntity>)
+
   @Update
   suspend fun updateRequest(request: ReturnExchangeEntity)
 
   @Query("UPDATE return_exchange_requests SET status = :status, adminNotes = :adminNotes WHERE id = :id")
   suspend fun updateStatus(id: Long, status: String, adminNotes: String)
 
+  @Query("UPDATE return_exchange_requests SET remoteId = :remoteId WHERE id = :id")
+  suspend fun updateRemoteId(id: Long, remoteId: String)
+
   @Query("DELETE FROM return_exchange_requests WHERE id = :id")
   suspend fun deleteRequest(id: Long)
+
+  @Transaction
+  suspend fun upsertByRemoteId(entity: ReturnExchangeEntity): Long {
+    if (entity.remoteId.isNotBlank()) {
+      val existing = getRequestByRemoteId(entity.remoteId)
+      if (existing != null) {
+        updateRequest(entity.copy(id = existing.id))
+        return existing.id
+      }
+    }
+    return insertRequest(entity)
+  }
+
+  @Transaction
+  suspend fun reconcileRemoteRequests(remoteEntities: List<ReturnExchangeEntity>) {
+    val remoteIds = remoteEntities.map { it.remoteId }.filter { it.isNotBlank() }.toSet()
+    val existing = getAllRequestsSync()
+    val seenRemoteIds = HashSet<String>()
+    val matchedIdByRemote = HashMap<String, Long>()
+    existing.forEach { local ->
+      val rId = local.remoteId
+      if (rId.isNotBlank()) {
+        if (rId !in remoteIds || !seenRemoteIds.add(rId)) {
+          deleteRequest(local.id)
+        } else {
+          matchedIdByRemote[rId] = local.id
+        }
+      }
+    }
+    if (remoteEntities.isNotEmpty()) {
+      val resolved = remoteEntities.map { entity ->
+        val matchedId = matchedIdByRemote[entity.remoteId]
+        if (matchedId != null && matchedId > 0L) entity.copy(id = matchedId) else entity
+      }
+      insertAll(resolved)
+    }
+  }
 }
 
 @Dao
 interface AccountDeletionDao {
   @Query("SELECT * FROM account_deletion_requests ORDER BY createdAt DESC")
   fun getAllRequests(): Flow<List<AccountDeletionEntity>>
+
+  @Query("SELECT * FROM account_deletion_requests ORDER BY createdAt DESC")
+  suspend fun getAllRequestsSync(): List<AccountDeletionEntity>
+
+  @Query("SELECT * FROM account_deletion_requests WHERE id = :id LIMIT 1")
+  suspend fun getRequestById(id: Long): AccountDeletionEntity?
+
+  @Query("SELECT * FROM account_deletion_requests WHERE remoteId = :remoteId LIMIT 1")
+  suspend fun getRequestByRemoteId(remoteId: String): AccountDeletionEntity?
 
   @Query("SELECT * FROM account_deletion_requests WHERE LOWER(TRIM(userEmail)) = LOWER(TRIM(:email)) ORDER BY createdAt DESC LIMIT 1")
   fun getRequestByEmail(email: String): Flow<AccountDeletionEntity?>
@@ -400,14 +589,57 @@ interface AccountDeletionDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertRequest(request: AccountDeletionEntity): Long
 
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(requests: List<AccountDeletionEntity>)
+
   @Update
   suspend fun updateRequest(request: AccountDeletionEntity)
 
   @Query("UPDATE account_deletion_requests SET status = :status, adminNotes = :adminNotes, reviewedAt = :reviewedAt WHERE id = :id")
   suspend fun updateStatus(id: Long, status: String, adminNotes: String, reviewedAt: Long = System.currentTimeMillis())
 
+  @Query("UPDATE account_deletion_requests SET remoteId = :remoteId WHERE id = :id")
+  suspend fun updateRemoteId(id: Long, remoteId: String)
+
   @Query("DELETE FROM account_deletion_requests WHERE id = :id")
   suspend fun deleteRequest(id: Long)
+
+  @Transaction
+  suspend fun upsertByRemoteId(entity: AccountDeletionEntity): Long {
+    if (entity.remoteId.isNotBlank()) {
+      val existing = getRequestByRemoteId(entity.remoteId)
+      if (existing != null) {
+        updateRequest(entity.copy(id = existing.id))
+        return existing.id
+      }
+    }
+    return insertRequest(entity)
+  }
+
+  @Transaction
+  suspend fun reconcileRemoteRequests(remoteEntities: List<AccountDeletionEntity>) {
+    val remoteIds = remoteEntities.map { it.remoteId }.filter { it.isNotBlank() }.toSet()
+    val existing = getAllRequestsSync()
+    val seenRemoteIds = HashSet<String>()
+    val matchedIdByRemote = HashMap<String, Long>()
+    existing.forEach { local ->
+      val rId = local.remoteId
+      if (rId.isNotBlank()) {
+        if (rId !in remoteIds || !seenRemoteIds.add(rId)) {
+          deleteRequest(local.id)
+        } else {
+          matchedIdByRemote[rId] = local.id
+        }
+      }
+    }
+    if (remoteEntities.isNotEmpty()) {
+      val resolved = remoteEntities.map { entity ->
+        val matchedId = matchedIdByRemote[entity.remoteId]
+        if (matchedId != null && matchedId > 0L) entity.copy(id = matchedId) else entity
+      }
+      insertAll(resolved)
+    }
+  }
 }
 
 @Dao
@@ -439,6 +671,12 @@ interface SavedAddressDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun saveAddress(address: SavedAddressEntity): Long
 
+  @Query("SELECT * FROM saved_addresses ORDER BY updatedAt DESC")
+  fun getAllSavedAddressesFlow(): Flow<List<SavedAddressEntity>>
+
+  @Query("SELECT * FROM saved_addresses ORDER BY updatedAt DESC")
+  suspend fun getAllSavedAddressesSync(): List<SavedAddressEntity>
+
   @Query("DELETE FROM saved_addresses WHERE userUid = :userUid")
   suspend fun deleteAddress(userUid: String)
 }
@@ -464,6 +702,52 @@ interface ProductAlertDao {
   suspend fun hasAlert(productId: Long, userUid: String, alertType: String): Boolean
 }
 
+@Dao
+interface FlashSaleDao {
+  @Query("SELECT * FROM flash_sales ORDER BY updatedAt DESC, id DESC")
+  fun getAllFlashSales(): Flow<List<FlashSaleEntity>>
 
+  @Query("SELECT * FROM flash_sales ORDER BY updatedAt DESC, id DESC")
+  suspend fun getAllFlashSalesSync(): List<FlashSaleEntity>
 
+  @Query("SELECT * FROM flash_sales WHERE id = :id LIMIT 1")
+  suspend fun getFlashSaleById(id: Long): FlashSaleEntity?
 
+  @Query("SELECT * FROM flash_sales WHERE remoteId = :remoteId LIMIT 1")
+  suspend fun getFlashSaleByRemoteId(remoteId: String): FlashSaleEntity?
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertFlashSale(sale: FlashSaleEntity): Long
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun insertAll(sales: List<FlashSaleEntity>)
+
+  @Update
+  suspend fun updateFlashSale(sale: FlashSaleEntity)
+
+  @Query("UPDATE flash_sales SET isManuallyActive = :active, updatedAt = :updatedAt WHERE id = :id")
+  suspend fun updateManualActive(id: Long, active: Boolean, updatedAt: Long = System.currentTimeMillis())
+
+  @Query("DELETE FROM flash_sales WHERE id = :id")
+  suspend fun deleteFlashSaleById(id: Long)
+
+  @Query("DELETE FROM flash_sales WHERE remoteId = :remoteId")
+  suspend fun deleteFlashSaleByRemoteId(remoteId: String)
+
+  @Query("SELECT COUNT(*) FROM flash_sales")
+  suspend fun getFlashSaleCount(): Int
+
+  @Transaction
+  suspend fun reconcileRemoteFlashSales(remoteEntities: List<FlashSaleEntity>) {
+    val remoteIds = remoteEntities.map { it.remoteId }.filter { it.isNotBlank() }.toSet()
+    val existing = getAllFlashSalesSync()
+    existing.forEach { local ->
+      if (local.remoteId.isBlank() || local.remoteId !in remoteIds) {
+        deleteFlashSaleById(local.id)
+      }
+    }
+    if (remoteEntities.isNotEmpty()) {
+      insertAll(remoteEntities)
+    }
+  }
+}

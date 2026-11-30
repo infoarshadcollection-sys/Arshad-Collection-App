@@ -42,8 +42,30 @@ object PdfInvoiceGenerator {
     val pageHeight = 842
     val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
     val page = pdfDocument.startPage(pageInfo)
-    val canvas: Canvas = page.canvas
+    renderInvoiceToCanvas(page.canvas, order, settings, pageWidth, pageHeight)
+    pdfDocument.finishPage(page)
 
+    // Save to Cache Directory under invoices/
+    val invoiceDir = File(context.cacheDir, "invoices")
+    if (!invoiceDir.exists()) {
+      invoiceDir.mkdirs()
+    }
+    val outputFile = File(invoiceDir, "Invoice_${order.orderNumber}.pdf")
+    FileOutputStream(outputFile).use { out ->
+      pdfDocument.writeTo(out)
+    }
+    pdfDocument.close()
+
+    return outputFile
+  }
+
+  internal fun renderInvoiceToCanvas(
+    canvas: Canvas,
+    order: CustomerOrder,
+    settings: AppSettings = AppSettings(),
+    pageWidth: Int = 595,
+    pageHeight: Int = 842
+  ) {
     val paint = Paint()
     val goldColor = Color.rgb(212, 175, 55)
     val darkBlack = Color.rgb(20, 20, 20)
@@ -77,25 +99,30 @@ object PdfInvoiceGenerator {
     paint.color = goldColor
     paint.textSize = 16f
     paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    canvas.drawText("TAX INVOICE", 440f, 48f, paint)
+    canvas.drawText("TAX INVOICE", 440f, 38f, paint)
+
+    paint.color = Color.WHITE
+    paint.textSize = 10f
+    paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    canvas.drawText("Order ID: ${order.orderNumber}", 400f, 56f, paint)
 
     paint.color = Color.LTGRAY
-    paint.textSize = 10f
+    paint.textSize = 9.5f
     paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
     val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH).format(Date(order.createdAt))
-    canvas.drawText("Date: $dateStr", 400f, 66f, paint)
+    canvas.drawText("Date: $dateStr", 400f, 74f, paint)
 
     // 2. Order & Customer Info Grid
-    var y = 125f
+    var y = 115f
 
     // Left Box: Customer Details
     paint.color = lightGray
     paint.style = Paint.Style.FILL
-    canvas.drawRect(36f, y, 280f, y + 105f, paint)
+    canvas.drawRect(36f, y, 280f, y + 108f, paint)
     paint.color = borderGray
     paint.style = Paint.Style.STROKE
     paint.strokeWidth = 1f
-    canvas.drawRect(36f, y, 280f, y + 105f, paint)
+    canvas.drawRect(36f, y, 280f, y + 108f, paint)
 
     paint.style = Paint.Style.FILL
     paint.color = darkBlack
@@ -114,27 +141,51 @@ object PdfInvoiceGenerator {
     // Right Box: Order & Courier Info
     paint.color = lightGray
     paint.style = Paint.Style.FILL
-    canvas.drawRect(300f, y, 559f, y + 105f, paint)
+    canvas.drawRect(300f, y, 559f, y + 108f, paint)
     paint.color = borderGray
     paint.style = Paint.Style.STROKE
-    canvas.drawRect(300f, y, 559f, y + 105f, paint)
+    canvas.drawRect(300f, y, 559f, y + 108f, paint)
 
     paint.style = Paint.Style.FILL
     paint.color = darkBlack
     paint.textSize = 11f
     paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    canvas.drawText("ORDER SUMMARY:", 312f, y + 20f, paint)
+    canvas.drawText("ORDER & COURIER SUMMARY:", 312f, y + 20f, paint)
 
-    paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+    paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     paint.textSize = 10f
     canvas.drawText("Order ID: ${order.orderNumber}", 312f, y + 38f, paint)
-    canvas.drawText("Payment Method: ${order.paymentMethod}", 312f, y + 54f, paint)
-    canvas.drawText("Payment Status: ${order.paymentStatus}", 312f, y + 70f, paint)
-    val courierText = if (order.trackingNumber.isNotBlank()) "${order.courier.ifBlank { "TCS" }} (${order.trackingNumber})" else "Courier Booking in Progress"
-    canvas.drawText("Shipment: $courierText", 312f, y + 86f, paint)
+
+    paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+    canvas.drawText("Invoice #: INV-${order.orderNumber}", 312f, y + 53f, paint)
+    canvas.drawText("Payment: ${order.paymentMethod} (${order.paymentStatus})", 312f, y + 68f, paint)
+    val courierName = order.courier.trim().ifBlank { "Pending Assignment" }
+    canvas.drawText("Courier: $courierName", 312f, y + 83f, paint)
+    val trackingIdDisplay = order.trackingNumber.trim().ifBlank { "Pending" }
+    canvas.drawText("Tracking ID: $trackingIdDisplay", 312f, y + 98f, paint)
+
+    // Courier Tracking Website URL strip (when provided)
+    val normalizedTrackUrl = CourierTrackingUtils.normalizeTrackingUrl(order.trackingUrl)
+    if (normalizedTrackUrl.isNotBlank()) {
+      y += 116f
+      paint.color = lightGray
+      paint.style = Paint.Style.FILL
+      canvas.drawRect(36f, y, 559f, y + 26f, paint)
+      paint.color = goldColor
+      paint.style = Paint.Style.STROKE
+      canvas.drawRect(36f, y, 559f, y + 26f, paint)
+
+      paint.style = Paint.Style.FILL
+      paint.color = darkBlack
+      paint.textSize = 9.5f
+      paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+      canvas.drawText("Tracking Website: $normalizedTrackUrl", 48f, y + 17f, paint)
+      y += 38f
+    } else {
+      y += 124f
+    }
 
     // 3. Itemized Products Table
-    y += 125f
 
     // Table Header
     paint.color = darkBlack
@@ -231,22 +282,7 @@ object PdfInvoiceGenerator {
     paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
     canvas.drawText("• Thank you for shopping with Arshad Collection. Quality, craftsmanship, and customer trust are our top priorities.", 36f, footerY + 16f, paint)
     canvas.drawText("• 7-Day Exchange & Return Policy: WhatsApp our team at ${settings.whatsappNumber} • Online: https://arshadcollection.store", 36f, footerY + 30f, paint)
-    canvas.drawText("• Cash on Delivery payable upon courier doorstep package inspection. Track: https://arshadcollection.store/track/${order.orderNumber}", 36f, footerY + 44f, paint)
-
-    pdfDocument.finishPage(page)
-
-    // Save to Cache Directory under invoices/
-    val invoiceDir = File(context.cacheDir, "invoices")
-    if (!invoiceDir.exists()) {
-      invoiceDir.mkdirs()
-    }
-    val outputFile = File(invoiceDir, "Invoice_${order.orderNumber}.pdf")
-    FileOutputStream(outputFile).use { out ->
-      pdfDocument.writeTo(out)
-    }
-    pdfDocument.close()
-
-    return outputFile
+    canvas.drawText("• Order ID: ${order.orderNumber} • Cash on Delivery payable upon parcel inspection.", 36f, footerY + 44f, paint)
   }
 
   fun openPdf(context: Context, order: CustomerOrder, settings: AppSettings = AppSettings()) {
@@ -319,14 +355,23 @@ object PdfInvoiceGenerator {
     }
   }
 
-  fun shareInvoiceWhatsApp(context: Context, order: CustomerOrder) {
+  fun buildWhatsAppInvoiceMessage(order: CustomerOrder): String {
     val itemsSummary = order.items.joinToString("\n") { "• ${it.productName} (x${it.quantity}) - ${CurrencyFormatter.format(it.totalPrice)}" }
-    val invoiceUrl = "https://arshadcollection.store/invoice/${order.orderNumber}"
-    val trackUrl = "https://arshadcollection.store/track/${order.orderNumber}?phone=${order.phone}"
+    val normalizedTrackUrl = CourierTrackingUtils.normalizeTrackingUrl(order.trackingUrl)
+    val courierSection = buildString {
+      if (order.courier.isNotBlank() || order.trackingNumber.isNotBlank() || normalizedTrackUrl.isNotBlank()) {
+        appendLine()
+        appendLine("🚚 *Courier & Shipment Details:*")
+        if (order.courier.isNotBlank()) appendLine("*Courier Name:* ${order.courier}")
+        if (order.trackingNumber.isNotBlank()) appendLine("*Tracking ID:* ${order.trackingNumber}")
+        if (normalizedTrackUrl.isNotBlank()) appendLine("*Track Your Parcel:* $normalizedTrackUrl")
+      }
+    }
 
-    val message = """
+    return """
       ✨ *ARSHAD COLLECTION - TAX INVOICE* ✨
       ━━━━━━━━━━━━━━━━━━━━━
+      *Order ID:* ${order.orderNumber}
       *Invoice #:* INV-${order.orderNumber}
       *Order Status:* ${order.orderStatus.displayName}
       *Date:* ${SimpleDateFormat("dd MMM yyyy", Locale.ENGLISH).format(Date(order.createdAt))}
@@ -341,21 +386,17 @@ object PdfInvoiceGenerator {
       *Subtotal:* ${CurrencyFormatter.format(order.subtotal)}
       *Delivery Charges:* ${if (order.deliveryFee == 0.0) "FREE" else CurrencyFormatter.format(order.deliveryFee)}
       ${if (order.discount > 0) "*Discount:* -${CurrencyFormatter.format(order.discount)}\n" else ""}*Total Payable (COD):* ${CurrencyFormatter.format(order.total)}
-
-      🚚 *Live Courier Tracking:*
-      $trackUrl
-
-      📄 *View / Download Online Invoice:*
-      $invoiceUrl
-
+      $courierSection
       *Official Store:* https://arshadcollection.store
       *WhatsApp Support:* 0341-3399629
       *Email Support:* info@arshadcollection.store
       ━━━━━━━━━━━━━━━━━━━━━
       Thank you for shopping with Arshad Collection!
     """.trimIndent()
+  }
 
-    WhatsAppHelper.openWhatsApp(context, message, order.phone)
+  fun shareInvoiceWhatsApp(context: Context, order: CustomerOrder) {
+    WhatsAppHelper.openWhatsApp(context, buildWhatsAppInvoiceMessage(order), order.phone)
   }
 
   fun sharePdf(context: Context, file: File, orderNumber: String) {

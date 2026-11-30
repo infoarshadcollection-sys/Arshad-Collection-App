@@ -3,12 +3,22 @@ package com.example.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.firebase.FirebaseAuthBridgeState
+import com.example.data.firebase.FirebaseGoogleAuthHelper
+import com.example.data.firebase.FirestoreSyncSnapshot
+import com.example.data.firebase.GoogleSignInOutcome
 import com.example.data.local.ArshadDatabase
+import com.example.data.local.AuthSessionManager
 import com.example.data.model.*
 import com.example.data.repository.ArshadRepository
+import com.example.data.supabase.LiveBackendVerificationReport
 import com.example.data.supabase.RealtimeConnectionState
+import com.example.data.supabase.SelfHealingStatus
 import com.example.data.supabase.SupabaseSyncStatus
+import com.example.util.FirebaseServicesStatus
+import com.example.util.FirebaseTelemetryManager
 import com.example.util.PushNotificationManager
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -73,81 +83,229 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   val lastSyncTime: StateFlow<Long> = repository.lastSyncTime
   val realtimeState: StateFlow<RealtimeConnectionState> =
     repository.supabaseRealtimeManager?.connectionState ?: MutableStateFlow(RealtimeConnectionState.Disconnected)
+  val realtimeChannels: StateFlow<Map<String, String>> =
+    repository.supabaseRealtimeManager?.channelStatuses ?: MutableStateFlow(emptyMap())
   val isSupabaseConfigured = MutableStateFlow(repository.supabaseConfig?.isConfigured() == true)
+  val liveBackendReport = MutableStateFlow<LiveBackendVerificationReport?>(null)
+  val isVerifyingBackend = MutableStateFlow(false)
+  val selfHealingStatus: StateFlow<SelfHealingStatus> =
+    repository.selfHealingStatus ?: MutableStateFlow(SelfHealingStatus())
+  val supabaseAuthEmail = MutableStateFlow(repository.getSupabaseAuthEmail())
+  val isSupabaseSessionAuthenticated = MutableStateFlow(repository.isSupabaseCloudAuthenticated())
+  val isAuthenticatingSupabase = MutableStateFlow(false)
+  val supabaseAuthError = MutableStateFlow<String?>(null)
+
+  // Firebase Firestore (Android-Only Operations) States
+  val firebaseSyncSnapshot: StateFlow<FirestoreSyncSnapshot> = repository.firebaseSyncSnapshot
+  val firebaseAuthState: StateFlow<FirebaseAuthBridgeState> = repository.firebaseAuthState
+  val isTestingFirebase = MutableStateFlow(false)
+  val firebaseTestResultMessage = MutableStateFlow<String?>(null)
+
+  fun testFirebaseConnectivity() {
+    if (isTestingFirebase.value) return
+    viewModelScope.launch {
+      isTestingFirebase.value = true
+      firebaseTestResultMessage.value = null
+      repository.syncFirebaseAuthSession(currentUser.value, forceRefresh = false)
+      repository.testFirebaseConnectivity()
+        .onSuccess { snap ->
+          firebaseTestResultMessage.value =
+            "✓ Firebase Firestore (${snap.databaseId}) connected: ${snap.flashSalesCount} Flash Sales, ${snap.bannersCount} Banners, ${snap.couponsCount} Coupons."
+        }
+        .onFailure { err ->
+          firebaseTestResultMessage.value = err.message ?: "Firebase Firestore connection check failed."
+        }
+      isTestingFirebase.value = false
+    }
+  }
+
+  fun onFirebaseGoogleAuthCompleted() {
+    viewModelScope.launch {
+      val state = repository.refreshFirebaseSessionFromGoogle()
+      if (state is FirebaseAuthBridgeState.Authenticated) {
+        adminErrorMessage.value = null
+        firebaseTestResultMessage.value =
+          "✓ Connected to Firebase Cloud via Google (${state.email.ifBlank { state.uid }})."
+      }
+    }
+  }
+
+  fun signOutFirebaseGoogle() {
+    viewModelScope.launch {
+      repository.signOutFirebaseOnly()
+      firebaseTestResultMessage.value = null
+    }
+  }
+
+  fun attemptSilentFirebaseGoogleSignIn(context: android.content.Context) {
+    if (!FirebaseTelemetryManager.isFirebaseAvailable(context)) return
+    viewModelScope.launch {
+      val hasUser = try {
+        FirebaseAuth.getInstance().currentUser != null
+      } catch (_: Throwable) {
+        false
+      }
+      if (hasUser) {
+        repository.refreshFirebaseSessionFromGoogle()
+        return@launch
+      }
+      val outcome = FirebaseGoogleAuthHelper.attemptAutoSignIn(context)
+      if (outcome is GoogleSignInOutcome.Success) {
+        onFirebaseGoogleAuthCompleted()
+      }
+    }
+  }
 
   // Navigation / UI State
   val currentScreen = MutableStateFlow("splash") // splash, onboarding, login, register, forgot_password, main, product_detail, checkout, order_confirmation, order_detail, admin_portal
   val selectedTab = MutableStateFlow(0) // 0: Home, 1: Categories, 2: Search, 3: Cart, 4: Account
 
-  // Auth & Session Persistence State
+  // Auth & Session Persistence State (Synchronously restored from role-isolated AuthSessionManager)
   private val sharedPrefs = application.getSharedPreferences("arshad_auth_prefs", android.content.Context.MODE_PRIVATE)
-  val isOnboardingCompleted = MutableStateFlow(sharedPrefs.getBoolean("onboarding_completed", false))
+  private val sessionManager = AuthSessionManager(application)
+  private val initialRestoredSession = sessionManager.restoreActiveSession()
+  val isOnboardingCompleted = MutableStateFlow(
+    sharedPrefs.getBoolean("onboarding_completed", false) || initialRestoredSession != null
+  )
   val marketingNotifications = MutableStateFlow(sharedPrefs.getBoolean("marketing_notifications", true))
   val orderSmsAlerts = MutableStateFlow(sharedPrefs.getBoolean("order_sms_alerts", true))
-  val currentUser = MutableStateFlow<User?>(null)
-  val isUserLoggedIn = MutableStateFlow(false)
+  val currentUser = MutableStateFlow<User?>(initialRestoredSession?.user)
+  val isUserLoggedIn = MutableStateFlow(initialRestoredSession != null)
   val authLoading = MutableStateFlow(false)
   val authError = MutableStateFlow<String?>(null)
   val authSuccessMessage = MutableStateFlow<String?>(null)
 
+  @Volatile
+  private var isForegroundActive: Boolean = true
+
+  fun setForegroundActive(active: Boolean) {
+    isForegroundActive = active
+  }
+
   init {
-    // Ensure admin account is seeded and restore persistent session if available
+    // Ensure admin account is seeded and reconcile persistent session with Room & Supabase
     viewModelScope.launch {
       repository.ensureAdminAccountSeeded()
-      val savedUid = sharedPrefs.getString("active_user_uid", null)
-      val sessionExpiresAt = sharedPrefs.getLong("session_expires_at", 0L)
+      val persisted = initialRestoredSession
+      var resolvedUser = persisted?.user
 
-      if (!savedUid.isNullOrBlank()) {
-        if (sessionExpiresAt > 0L && System.currentTimeMillis() > sessionExpiresAt) {
-          // Session expired: cleanly clear stale tokens
-          sharedPrefs.edit()
-            .remove("active_user_uid")
-            .remove("session_token")
-            .remove("session_expires_at")
-            .apply()
-          currentUser.value = null
-          isUserLoggedIn.value = false
-        } else {
-          val user = repository.getUserByUid(savedUid)
-          if (user != null) {
-            currentUser.value = user
+      if (resolvedUser != null) {
+        resolvedUser = repository.reconcileRestoredUser(resolvedUser)
+        if (resolvedUser.uid != persisted!!.user.uid || resolvedUser.id != persisted.user.id) {
+          sessionManager.saveSession(resolvedUser)
+        }
+        currentUser.value = resolvedUser
+        isUserLoggedIn.value = true
+        isOnboardingCompleted.value = true
+      } else {
+        val legacyUid = sessionManager.getLegacyActiveUid()
+        if (!legacyUid.isNullOrBlank()) {
+          val legacyUser = repository.getUserByUid(legacyUid)
+          if (legacyUser != null) {
+            sessionManager.saveSession(legacyUser)
+            currentUser.value = legacyUser
             isUserLoggedIn.value = true
-            // Slide session window (extend for 30 more days of continuous authenticated access)
-            sharedPrefs.edit()
-              .putLong("session_expires_at", System.currentTimeMillis() + 30L * 24 * 3600 * 1000L)
-              .apply()
-
-            // Pre-fill checkout form with customer info
-            val savedAddr = repository.savedAddressDao.getAddressForUserSync(user.uid)
-            if (savedAddr != null) {
-              checkoutForm.value = checkoutForm.value.copy(
-                fullName = savedAddr.fullName,
-                phone = savedAddr.phone,
-                email = savedAddr.email,
-                address = savedAddr.address,
-                city = savedAddr.city,
-                area = savedAddr.area,
-                postalCode = savedAddr.postalCode
-              )
-            } else {
-              checkoutForm.value = checkoutForm.value.copy(
-                fullName = user.username,
-                email = user.email
-              )
-            }
+            isOnboardingCompleted.value = true
+            resolvedUser = legacyUser
           }
         }
       }
-      // Trigger initial Supabase sync if configured
+
+      if (resolvedUser != null) {
+        val savedAddr = repository.savedAddressDao.getAddressForUserSync(resolvedUser.uid)
+        if (savedAddr != null) {
+          checkoutForm.value = checkoutForm.value.copy(
+            fullName = savedAddr.fullName,
+            phone = savedAddr.phone,
+            email = savedAddr.email,
+            address = savedAddr.address,
+            city = savedAddr.city,
+            area = savedAddr.area,
+            postalCode = savedAddr.postalCode
+          )
+        } else {
+          checkoutForm.value = checkoutForm.value.copy(
+            fullName = resolvedUser.username,
+            email = resolvedUser.email
+          )
+        }
+      }
+
+      launch {
+        if (repository.refreshSupabaseSessionIfNeeded()) {
+          supabaseAuthEmail.value = repository.getSupabaseAuthEmail()
+          isSupabaseSessionAuthenticated.value = repository.isSupabaseCloudAuthenticated()
+        }
+      }
+
+      // Trigger initial Supabase & Firebase Firestore sync + push device registration (guest or logged-in user)
+      syncCurrentDevicePushRegistration()
+      launch {
+        repository.syncFirebaseAuthSession(currentUser.value)
+      }
       if (repository.supabaseConfig?.isConfigured() == true) {
         repository.syncAllFromSupabase()
+        refreshSpinStatus()
       }
+    }
+  }
+
+  fun syncCurrentDevicePushRegistration() {
+    val app = getApplication<Application>()
+    val enabled = marketingNotifications.value
+    val user = currentUser.value
+    PushNotificationManager.updateFcmSubscription(app, enabled) { freshToken ->
+      viewModelScope.launch {
+        repository.syncDeviceToken(user, enabled, freshToken)
+      }
+    }
+    viewModelScope.launch {
+      repository.syncDeviceToken(user, enabled)
     }
   }
 
   fun refreshFromSupabase(force: Boolean = false) {
     viewModelScope.launch {
       repository.syncAllFromSupabase(force)
+      syncCurrentDevicePushRegistration()
+    }
+  }
+
+  fun verifyLiveSupabaseBackend() {
+    if (isVerifyingBackend.value) return
+    viewModelScope.launch {
+      isVerifyingBackend.value = true
+      repository.verifyLiveBackendSchema()
+        .onSuccess { report ->
+          liveBackendReport.value = report
+        }
+        .onFailure { err ->
+          adminErrorMessage.value = err.message ?: "Failed to verify Supabase backend"
+        }
+      isVerifyingBackend.value = false
+    }
+  }
+
+  fun runAutomaticSelfHealingSync() {
+    if (isVerifyingBackend.value) return
+    viewModelScope.launch {
+      isVerifyingBackend.value = true
+      clearAdminFeedback()
+      repository.runAutomaticSelfHealingSync()
+        .onSuccess { report ->
+          liveBackendReport.value = report
+          if (report.isFullyVerified) {
+            adminFeedbackMessage.value = report.autoHealSummary.ifBlank {
+              "✓ Database schema, RLS policies & live sync verified automatically."
+            }
+          } else {
+            adminErrorMessage.value = "Auto-sync completed. Some backend tables are awaiting server migration activation."
+          }
+        }
+        .onFailure { err ->
+          adminErrorMessage.value = err.message ?: "Automatic self-healing sync failed"
+        }
+      isVerifyingBackend.value = false
     }
   }
 
@@ -156,6 +314,32 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     isSupabaseConfigured.value = repository.supabaseConfig?.isConfigured() == true
     viewModelScope.launch {
       repository.syncAllFromSupabase(force = true)
+      syncCurrentDevicePushRegistration()
+      repository.verifyLiveBackendSchema().onSuccess { report ->
+        liveBackendReport.value = report
+      }
+    }
+  }
+
+  fun signInAdminSupabaseCloud(email: String, password: String) {
+    if (isAuthenticatingSupabase.value) return
+    viewModelScope.launch {
+      isAuthenticatingSupabase.value = true
+      supabaseAuthError.value = null
+      repository.authenticateAdminSupabase(email, password)
+        .onSuccess { authedEmail ->
+          supabaseAuthEmail.value = authedEmail
+          isSupabaseSessionAuthenticated.value = true
+          adminFeedbackMessage.value = "Authenticated with Supabase Cloud as $authedEmail"
+          repository.verifyLiveBackendSchema().onSuccess { report ->
+            liveBackendReport.value = report
+          }
+        }
+        .onFailure { err ->
+          isSupabaseSessionAuthenticated.value = repository.isSupabaseCloudAuthenticated()
+          supabaseAuthError.value = err.message ?: "Supabase sign-in failed"
+        }
+      isAuthenticatingSupabase.value = false
     }
   }
 
@@ -165,19 +349,34 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   val categories = repository.allCategories.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val categoriesAdmin = repository.allCategoriesAdmin.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val banners = repository.activeBanners.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+  val bannersAdmin = repository.allBannersAdmin.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val featuredProducts = repository.featuredProducts.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val bestSellers = repository.bestSellers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val newArrivals = repository.newArrivals.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+  val allFlashSales = repository.allFlashSales.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+  val homepageFlashSaleState = repository.homepageFlashSaleState.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomepageFlashSaleState())
   val flashSaleProducts = repository.flashSaleProducts.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val lowStockProducts = repository.lowStockProducts.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val appSettings = repository.appSettings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
+  val activeCoupons = repository.allActiveCoupons.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+  val adminCustomers = repository.customerProfilesSummary.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  fun enabledPaymentMethods(settings: AppSettings = appSettings.value): List<String> {
+    val methods = mutableListOf<String>()
+    if (settings.isCodEnabled) methods.add("Cash on Delivery")
+    if (settings.isBankTransferEnabled) methods.add("Direct Bank Transfer")
+    if (settings.isJazzCashEnabled) methods.add("JazzCash")
+    if (settings.isEasyPaisaEnabled) methods.add("EasyPaisa")
+    if (methods.isEmpty()) methods.add("Cash on Delivery")
+    return methods
+  }
 
   // Search & Filter State
   val searchQuery = MutableStateFlow("")
   val searchFilter = MutableStateFlow(FilterState())
   val sortOption = MutableStateFlow(SortOption.RELEVANCE)
-  val recentSearches = MutableStateFlow(listOf("Shalwar Kameez", "Bedsheets", "Abaya", "Multani Pottery", "Smart Watch"))
-  val popularSearches = listOf("Men's Kurta", "Embroidered Suit", "King Bed Sheet", "Curtains", "Crockery Set", "Gadgets")
+  val recentSearches = MutableStateFlow(listOf("Shalwar Kameez", "Bedsheets", "Abaya", "Multani Pottery", "Peshawari Chappal"))
+  val popularSearches = listOf("Men's Kurta", "Embroidered Suit", "King Bed Sheet", "Curtains", "Crockery Set", "3-Piece Suit")
 
   val filteredProducts: StateFlow<List<Product>> = combine(
     allProducts,
@@ -224,6 +423,14 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   val couponDiscount = MutableStateFlow(0.0)
   val couponErrorMessage = MutableStateFlow<String?>(null)
 
+  // Spin & Win Checkout Coupon State
+  val appliedSpinCoupon = MutableStateFlow<SpinCouponValidation?>(null)
+  private val spinCouponValidatedSubtotal = MutableStateFlow<Double?>(null)
+  val spinCouponInput = MutableStateFlow("")
+  val isSpinCouponValidating = MutableStateFlow(false)
+  val spinCouponErrorMessage = MutableStateFlow<String?>(null)
+  val spinRedeemWarningMessage = MutableStateFlow<String?>(null)
+
   // Checkout State
   val checkoutForm = MutableStateFlow(CheckoutForm())
   val isPlacingOrder = MutableStateFlow(false)
@@ -234,19 +441,30 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     cartItems,
     couponDiscount,
     appSettings,
-    checkoutForm
-  ) { items, discount, settings, form ->
+    checkoutForm,
+    appliedSpinCoupon
+  ) { items, discount, settings, form, spinCoupon ->
     val subtotal = items.sumOf { it.itemTotal }
     val freeThreshold = settings.freeDeliveryThreshold
-    val fee = if (subtotal >= freeThreshold || subtotal == 0.0) 0.0 else settings.defaultDeliveryFee
+    val baseFee = DeliveryCalculator.computeBaseDeliveryFee(subtotal, settings)
     val giftWrap = if (form.isGift && form.luxuryGiftWrap) 150.0 else 0.0
-    val grandTotal = maxOf(0.0, subtotal - discount + fee + giftWrap)
-    val needed = maxOf(0.0, freeThreshold - subtotal)
-    val progress = (subtotal / freeThreshold).toFloat().coerceIn(0f, 1f)
+
+    val effectiveDiscount = when {
+      spinCoupon != null && !spinCoupon.isFreeDelivery -> minOf(subtotal, maxOf(0.0, spinCoupon.discount))
+      spinCoupon == null -> discount
+      else -> 0.0
+    }
+    val fee = when {
+      spinCoupon != null && spinCoupon.isFreeDelivery -> maxOf(0.0, baseFee - maxOf(spinCoupon.discount, baseFee))
+      else -> baseFee
+    }
+    val grandTotal = maxOf(0.0, subtotal - effectiveDiscount + fee + giftWrap)
+    val needed = DeliveryCalculator.amountRemainingForFreeDelivery(subtotal, settings)
+    val progress = DeliveryCalculator.progressFraction(subtotal, settings)
 
     CartSummary(
       subtotal = subtotal,
-      discount = discount,
+      discount = effectiveDiscount,
       deliveryFee = fee,
       giftWrapFee = giftWrap,
       grandTotal = grandTotal,
@@ -267,20 +485,37 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   val customerOrders = repository.allOrders.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val selectedOrder = MutableStateFlow<CustomerOrder?>(null)
 
-  // Courier Partners State
-  val allCouriers = repository.allCouriers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
   // Admin State (Derived securely from the authenticated user's role)
   val isAdminLoggedIn: StateFlow<Boolean> = currentUser.map { user ->
     user?.role?.equals("admin", ignoreCase = true) == true
-  }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
-  val adminSelectedTab = MutableStateFlow(0) // 0: Dashboard, 1: Products, 2: Categories, 3: Orders, 4: Returns, 5: Deletions, 6: Inventory, 7: Coupons, 8: Settings
+  }.stateIn(
+    viewModelScope,
+    SharingStarted.Eagerly,
+    initialRestoredSession?.user?.role?.equals("admin", ignoreCase = true) == true
+  )
+  val adminSelectedTab = MutableStateFlow(0) // 0: Dashboard, 1: Products, 2: Categories, 3: Orders, 4: Flash Sales, 5: Returns, 6: Deletions, 7: Inventory, 8: Coupons, 9: Supabase, 10: Settings, 11: Invoices, 12: Notifications, 13: Banners, 14: Customers
+  val adminFeedbackMessage = MutableStateFlow<String?>(null)
+  val adminErrorMessage = MutableStateFlow<String?>(null)
+
+  fun clearAdminFeedback() {
+    adminFeedbackMessage.value = null
+    adminErrorMessage.value = null
+  }
 
   // Return & Exchange Requests
   val allReturnRequests = repository.allReturnExchangeRequests.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-  val userReturnRequests: StateFlow<List<ReturnExchangeRequest>> = combine(allReturnRequests, currentUser) { allReqs, user ->
-    if (user != null && user.email.isNotBlank()) {
-      allReqs.filter { it.customerEmail.equals(user.email, ignoreCase = true) }
+  val userReturnRequests: StateFlow<List<ReturnExchangeRequest>> = combine(
+    allReturnRequests,
+    currentUser,
+    firebaseAuthState
+  ) { allReqs, user, fbState ->
+    val fbEmail = (fbState as? FirebaseAuthBridgeState.Authenticated)?.email.orEmpty()
+    val userEmail = user?.email.orEmpty()
+    if (userEmail.isNotBlank() || fbEmail.isNotBlank()) {
+      allReqs.filter {
+        (userEmail.isNotBlank() && it.customerEmail.equals(userEmail, ignoreCase = true)) ||
+          (fbEmail.isNotBlank() && it.customerEmail.equals(fbEmail, ignoreCase = true))
+      }
     } else {
       emptyList()
     }
@@ -288,9 +523,22 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
 
   // Account Deletion Requests
   val allDeletionRequests = repository.allAccountDeletionRequests.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-  val userDeletionRequest: StateFlow<AccountDeletionRequest?> = combine(allDeletionRequests, currentUser) { allReqs, user ->
-    if (user != null && user.email.isNotBlank()) {
-      allReqs.firstOrNull { it.userEmail.equals(user.email, ignoreCase = true) || it.userId == user.uid }
+  val userDeletionRequest: StateFlow<AccountDeletionRequest?> = combine(
+    allDeletionRequests,
+    currentUser,
+    firebaseAuthState
+  ) { allReqs, user, fbState ->
+    val fbAuthed = fbState as? FirebaseAuthBridgeState.Authenticated
+    val userEmail = user?.email.orEmpty()
+    val fbEmail = fbAuthed?.email.orEmpty()
+    val fbUid = fbAuthed?.uid.orEmpty()
+    if (user != null || fbAuthed != null) {
+      allReqs.firstOrNull {
+        (userEmail.isNotBlank() && it.userEmail.equals(userEmail, ignoreCase = true)) ||
+          (fbEmail.isNotBlank() && it.userEmail.equals(fbEmail, ignoreCase = true)) ||
+          (user != null && it.userId == user.uid) ||
+          (fbUid.isNotBlank() && it.userId == fbUid)
+      }
     } else {
       null
     }
@@ -301,20 +549,107 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
 
   // Notifications
   val notifications = repository.allNotifications.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+  val showNotificationsInbox = MutableStateFlow(false)
+  val registeredDeviceCount = MutableStateFlow<Int?>(null)
+  val lastBroadcastStatus = MutableStateFlow<String?>(null)
 
-  // Flash Sale Timer
-  val flashSaleSecondsLeft = MutableStateFlow(14 * 3600 + 45 * 60 + 22) // 14h 45m 22s
+  fun openNotificationsInbox() {
+    showNotificationsInbox.value = true
+    viewModelScope.launch {
+      repository.markAllNotificationsAsRead()
+    }
+  }
+
+  fun closeNotificationsInbox() {
+    showNotificationsInbox.value = false
+  }
+
+  fun refreshRegisteredDeviceCount() {
+    if (!isAdminLoggedIn.value) return
+    viewModelScope.launch {
+      repository.fetchRegisteredDeviceCount().onSuccess { count ->
+        registeredDeviceCount.value = count
+      }
+    }
+  }
+
+  // Flash Sale Timer & Live Evaluation Clock
+  val flashSaleSecondsLeft = MutableStateFlow(0)
+  val flashSaleNowMs = MutableStateFlow(System.currentTimeMillis())
 
   init {
-    // Initialize Notification Channels and FCM topic subscription
+    // Initialize Notification Channels
     PushNotificationManager.initNotificationChannel(application)
-    PushNotificationManager.updateFcmSubscription(application, marketingNotifications.value)
+    PushNotificationManager.syncPreferenceFlag(application, marketingNotifications.value)
 
-    // Flash sale countdown loop
+    // Keep countdown synchronized immediately when Flash Sale campaigns change
     viewModelScope.launch {
+      homepageFlashSaleState.collect { state ->
+        flashSaleSecondsLeft.value = state.remainingSeconds.toInt().coerceAtLeast(0)
+      }
+    }
+
+    // Keep checkout payment method aligned with enabled payment gateways in AppSettings
+    viewModelScope.launch {
+      appSettings.collect { settings ->
+        val enabled = enabledPaymentMethods(settings)
+        val current = checkoutForm.value.paymentMethod
+        if (current !in enabled) {
+          checkoutForm.value = checkoutForm.value.copy(paymentMethod = enabled.first())
+        }
+      }
+    }
+
+    // Flash sale auto-start / auto-expiry & Spin cooldown countdown loop
+    viewModelScope.launch {
+      var lastLiveSignature = ""
       while (true) {
         delay(1000)
-        flashSaleSecondsLeft.value = maxOf(0, flashSaleSecondsLeft.value - 1)
+        val nowMs = System.currentTimeMillis()
+        flashSaleNowMs.value = nowMs
+        val salesSnapshot = allFlashSales.value
+        val liveSignature = salesSnapshot
+          .filter { it.statusAt(nowMs) == FlashSaleStatus.ACTIVE }
+          .joinToString(",") { "${it.id}:${it.updatedAt}" }
+        if (liveSignature != lastLiveSignature) {
+          lastLiveSignature = liveSignature
+          repository.refreshActiveFlashSaleWindow(nowMs)
+        }
+        val primaryActive = salesSnapshot
+          .filter { it.isLiveAt(nowMs) }
+          .minByOrNull { it.endTimeMs }
+        flashSaleSecondsLeft.value = primaryActive?.remainingSecondsAt(nowMs)?.toInt()?.coerceAtLeast(0) ?: 0
+        updateSpinCountdownTick()
+      }
+    }
+
+    // Periodic foreground central catalog & promotions auto-refresh every 45 seconds
+    viewModelScope.launch {
+      while (true) {
+        delay(45_000L)
+        if (isForegroundActive && repository.supabaseConfig?.isConfigured() == true) {
+          repository.syncAllFromSupabase(force = false)
+        }
+      }
+    }
+
+    // Automatically remove applied Spin & Win coupon if cart subtotal changes
+    viewModelScope.launch {
+      cartItems.collect { items ->
+        val applied = appliedSpinCoupon.value
+        val expectedSubtotal = spinCouponValidatedSubtotal.value
+        if (applied != null && expectedSubtotal != null) {
+          val newSubtotal = items.sumOf { it.itemTotal }
+          if (kotlin.math.abs(newSubtotal - expectedSubtotal) > 0.01) {
+            appliedSpinCoupon.value = null
+            spinCouponValidatedSubtotal.value = null
+            spinCouponErrorMessage.value = if (newSubtotal > 0.0) {
+              "Cart subtotal changed. Please re-apply your Spin & Win coupon."
+            } else {
+              null
+            }
+          }
+        }
       }
     }
   }
@@ -334,6 +669,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
         productReviews.value = reviews
       }
     }
+    FirebaseTelemetryManager.logProductView(getApplication(), product)
     currentScreen.value = "product_detail"
   }
 
@@ -348,6 +684,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
       val finalSize = if (size.isNotBlank()) size else product.sizes.firstOrNull() ?: ""
       val finalColor = if (color.isNotBlank()) color else product.colors.firstOrNull() ?: ""
       repository.addToCart(product.id, finalSize, finalColor, quantity)
+      FirebaseTelemetryManager.logAddToCart(getApplication(), product, quantity)
     }
   }
 
@@ -368,6 +705,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
       repository.clearCart()
       couponDiscount.value = 0.0
       appliedCouponCode.value = ""
+      removeSpinCoupon()
     }
   }
 
@@ -377,6 +715,8 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
       val subtotal = cartSummary.value.subtotal
       val (valid, discount) = repository.validateCoupon(code, subtotal)
       if (valid) {
+        // Keep only one coupon active at a time
+        removeSpinCoupon()
         appliedCouponCode.value = code.uppercase().trim()
         couponDiscount.value = discount
       } else {
@@ -389,6 +729,53 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     appliedCouponCode.value = ""
     couponDiscount.value = 0.0
     couponErrorMessage.value = null
+  }
+
+  fun applySpinCoupon(code: String) {
+    val cleanCode = code.trim()
+    if (cleanCode.isBlank()) {
+      spinCouponErrorMessage.value = "Please enter a Spin & Win coupon code."
+      return
+    }
+    if (!isUserLoggedIn.value) {
+      spinCouponErrorMessage.value = "Please log in to apply a Spin & Win coupon."
+      return
+    }
+    if (isSpinCouponValidating.value) return
+
+    viewModelScope.launch {
+      isSpinCouponValidating.value = true
+      spinCouponErrorMessage.value = null
+
+      val items = cartItems.value
+      val subtotal = items.sumOf { it.itemTotal }
+      val settings = appSettings.value
+      val baseShipping = DeliveryCalculator.computeBaseDeliveryFee(subtotal, settings)
+
+      val res = repository.validateSpinCoupon(
+        code = cleanCode,
+        subtotal = subtotal,
+        shipping = baseShipping
+      )
+      isSpinCouponValidating.value = false
+
+      res.onSuccess { validation ->
+        // Single coupon rule: clear any existing standard voucher before applying spin coupon
+        removeCoupon()
+        appliedSpinCoupon.value = validation
+        spinCouponValidatedSubtotal.value = subtotal
+        spinCouponInput.value = validation.code
+        spinCouponErrorMessage.value = null
+      }.onFailure { err ->
+        spinCouponErrorMessage.value = err.message ?: SpinErrorMapper.mapCouponError("COUPON_INVALID")
+      }
+    }
+  }
+
+  fun removeSpinCoupon() {
+    appliedSpinCoupon.value = null
+    spinCouponValidatedSubtotal.value = null
+    spinCouponErrorMessage.value = null
   }
 
   fun submitReview(productId: Long, customerName: String, rating: Float, reviewText: String) {
@@ -411,8 +798,18 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
         return@launch
       }
 
+      val spinCouponToRedeem = appliedSpinCoupon.value
+
       isPlacingOrder.value = true
       orderPlacementError.value = null
+      spinRedeemWarningMessage.value = null
+
+      val estimatedTotal = items.sumOf { it.itemTotal }
+      FirebaseTelemetryManager.logBeginCheckout(
+        context = getApplication(),
+        totalAmount = estimatedTotal,
+        itemCount = items.sumOf { it.quantity }
+      )
 
       val giftNotes = if (form.isGift) {
         val wrapText = if (form.luxuryGiftWrap) "Gold Luxury Wrapping (+Rs.150)" else "Standard Packaging"
@@ -436,17 +833,45 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
         paymentMethod = form.paymentMethod,
         deliveryFeeConfig = appSettings.value.defaultDeliveryFee,
         freeDeliveryThreshold = appSettings.value.freeDeliveryThreshold,
-        userId = currentUser.value?.uid ?: "guest_user"
+        userId = currentUser.value?.uid ?: "guest_user",
+        spinCouponCode = spinCouponToRedeem?.code.orEmpty(),
+        spinCouponKind = spinCouponToRedeem?.kind.orEmpty(),
+        spinCouponDiscount = spinCouponToRedeem?.discount ?: 0.0
       )
 
-      isPlacingOrder.value = false
-
       result.onSuccess { order ->
-        lastPlacedOrder.value = order
-        currentScreen.value = "order_confirmation"
+        // Clear applied coupons before navigating to order confirmation
         appliedCouponCode.value = ""
         couponDiscount.value = 0.0
+        appliedSpinCoupon.value = null
+        spinCouponValidatedSubtotal.value = null
+        spinCouponInput.value = ""
+        spinCouponErrorMessage.value = null
+
+        FirebaseTelemetryManager.logPurchase(
+          context = getApplication(),
+          orderNumber = order.orderNumber,
+          totalAmount = order.total
+        )
+
+        lastPlacedOrder.value = order
+        currentScreen.value = "order_confirmation"
+        isPlacingOrder.value = false
+
+        // Only after order is saved, redeem the Spin & Win coupon in Supabase.
+        // If redeem fails, warn user to contact support without undoing the order.
+        if (spinCouponToRedeem != null) {
+          val redeemRes = repository.redeemSpinCoupon(
+            code = spinCouponToRedeem.code,
+            orderNumber = order.orderNumber
+          )
+          redeemRes.onFailure {
+            spinRedeemWarningMessage.value =
+              "Order #${order.orderNumber} is confirmed, but coupon '${spinCouponToRedeem.code}' could not be finalized automatically. Please contact support."
+          }
+        }
       }.onFailure { error ->
+        isPlacingOrder.value = false
         orderPlacementError.value = error.message ?: "Failed to place order. Please try again."
       }
     }
@@ -473,7 +898,11 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     if (query.isNotBlank() && !recentSearches.value.contains(query)) {
       recentSearches.value = (listOf(query) + recentSearches.value).take(8)
     }
+    FirebaseTelemetryManager.logSearch(getApplication(), query)
   }
+
+  fun getFirebaseServicesStatus(): FirebaseServicesStatus =
+    FirebaseTelemetryManager.getStatus(getApplication())
 
   fun clearSearch() {
     searchQuery.value = ""
@@ -496,23 +925,27 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
 
   fun adminSaveProduct(product: Product) {
     viewModelScope.launch {
+      clearAdminFeedback()
       if (product.id == 0L) {
         val result = repository.saveProduct(product, currentUser.value)
         result.onSuccess { newId ->
+          adminFeedbackMessage.value = "✓ '${product.name}' saved & synced to central catalog."
           if (product.isActive) {
             val published = product.copy(id = newId)
             broadcastNewProductArrival(published)
           }
+        }.onFailure { err ->
+          adminErrorMessage.value = err.message ?: "Failed to save product to central database."
         }
       } else {
         val previous = repository.getProductById(product.id)
         val result = repository.updateProduct(product, currentUser.value)
         result.onSuccess {
+          adminFeedbackMessage.value = "✓ '${product.name}' updated & synced across Website and Customer Apps."
           if (product.isActive) {
             if (previous == null || !previous.isActive) {
               broadcastNewProductArrival(product)
             } else {
-              // Product details / stock / price updated
               val details = when {
                 product.salePrice != null && product.salePrice < product.price -> "Special Sale Price: Rs. ${product.salePrice.toLong()}"
                 product.stock > (previous.stock) -> "Stock replenished: ${product.stock} units available"
@@ -521,63 +954,61 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
               broadcastProductUpdate(product, details)
             }
           }
+        }.onFailure { err ->
+          adminErrorMessage.value = err.message ?: "Failed to update product in central database."
         }
       }
     }
   }
 
   fun broadcastNewProductArrival(product: Product) {
+    val actor = currentUser.value
+    if (actor?.role?.equals("admin", ignoreCase = true) != true) return
+
     viewModelScope.launch {
       val priceText = if (product.price > 0) "Rs. ${product.price.toLong()}" else ""
       val title = "✨ New Arrival: ${product.name}"
       val message = "Now available at Arshad Collection! $priceText - Discover timeless luxury craftsmanship."
       val imageUrl = product.images.firstOrNull() ?: ""
       val actionLink = "https://www.arshadcollection.store/products/${product.slug.ifBlank { product.id }}"
+      val productDedup = "new_product_${product.supabaseId.ifBlank { product.id.toString() }}"
 
-      // Persist in Room so it appears in in-app alerts center for all users
-      repository.insertNotification(
+      repository.publishAdminNotification(
         title = title,
         message = message,
         type = "NEW_PRODUCT",
         imageUrl = imageUrl,
         actionLink = actionLink,
-        deliveryStatus = "DELIVERED"
+        productId = product.id,
+        productSupabaseId = product.supabaseId,
+        explicitDedupKey = productDedup,
+        actingUser = actor
       )
-
-      // Trigger real push notification
-      if (marketingNotifications.value) {
-        PushNotificationManager.showNewProductNotification(
-          context = getApplication(),
-          product = product,
-          force = false
-        )
-      }
     }
   }
 
   fun broadcastProductUpdate(product: Product, updateDetails: String) {
+    val actor = currentUser.value
+    if (actor?.role?.equals("admin", ignoreCase = true) != true) return
+
     viewModelScope.launch {
       val title = "🔄 Updated: ${product.name}"
       val message = "$updateDetails. Tap to explore the latest collection at Arshad Collection."
       val imageUrl = product.images.firstOrNull() ?: ""
       val actionLink = "https://www.arshadcollection.store/products/${product.slug.ifBlank { product.id }}"
+      val updateDedup = "product_update_${product.supabaseId.ifBlank { product.id.toString() }}_${(System.currentTimeMillis() / 60_000L)}"
 
-      repository.insertNotification(
+      repository.publishAdminNotification(
         title = title,
         message = message,
         type = "PRODUCT_UPDATE",
         imageUrl = imageUrl,
         actionLink = actionLink,
-        deliveryStatus = "DELIVERED"
+        productId = product.id,
+        productSupabaseId = product.supabaseId,
+        explicitDedupKey = updateDedup,
+        actingUser = actor
       )
-
-      if (marketingNotifications.value) {
-        PushNotificationManager.showProductUpdateNotification(
-          context = getApplication(),
-          product = product,
-          updateDetails = updateDetails
-        )
-      }
     }
   }
 
@@ -589,32 +1020,39 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     onSuccess: () -> Unit = {},
     onError: (String) -> Unit = {}
   ) {
+    val actor = currentUser.value
+    if (actor?.role?.equals("admin", ignoreCase = true) != true) {
+      onError("Unauthorized: Only Store Admin can broadcast push notifications.")
+      return
+    }
+
     viewModelScope.launch {
       if (title.isBlank() || message.isBlank()) {
         onError("Please provide both a title and message")
         return@launch
       }
-      try {
-        val inserted = repository.insertNotification(
-          title = title.trim(),
-          message = message.trim(),
-          type = type,
-          imageUrl = "",
-          actionLink = actionLink.trim(),
-          deliveryStatus = "SENT"
-        )
-        if (!inserted) {
-          onError("Duplicate notification detected. Please wait a minute before resending.")
-          return@launch
+      lastBroadcastStatus.value = null
+      val result = repository.publishAdminNotification(
+        title = title.trim(),
+        message = message.trim(),
+        type = type,
+        imageUrl = "",
+        actionLink = actionLink.trim(),
+        actingUser = actor
+      )
+
+      result.onSuccess { dispatch ->
+        lastBroadcastStatus.value = when {
+          dispatch.fcmDispatched ->
+            "✓ Broadcast delivered via FCM & Cloud Sync (${dispatch.recipientCount} active devices notified)."
+          dispatch.savedToSupabase ->
+            "✓ Saved to Cloud & Realtime Sync! Deploy `send-push-notification` Edge Function + google-services.json for background FCM push."
+          else ->
+            "✓ Saved locally (configure Supabase credentials to reach other customer devices)."
         }
-        PushNotificationManager.showAnnouncementNotification(
-          context = getApplication(),
-          title = title.trim(),
-          message = message.trim()
-        )
         onSuccess()
-      } catch (e: Exception) {
-        onError(e.message ?: "Failed to broadcast notification")
+      }.onFailure { err ->
+        onError(err.message ?: "Failed to broadcast notification")
       }
     }
   }
@@ -633,50 +1071,200 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
       if (product != null) {
         selectProduct(product)
       } else {
-        currentScreen.value = "home"
+        currentScreen.value = "main"
       }
+    }
+  }
+
+  fun openOrderByNumber(orderNumber: String) {
+    viewModelScope.launch {
+      val order = if (orderNumber.isNotBlank()) repository.getOrderByNumber(orderNumber) else null
+      if (order != null) {
+        selectedOrder.value = order
+        currentScreen.value = "order_detail"
+      } else {
+        currentScreen.value = "orders"
+      }
+    }
+  }
+
+  fun recordIncomingNotificationFromIntent(
+    title: String,
+    message: String,
+    type: String,
+    remoteId: String,
+    dedupKey: String,
+    actionLink: String,
+    imageUrl: String = ""
+  ) {
+    if (title.isBlank() || message.isBlank()) return
+    val effDedup = dedupKey.ifBlank { remoteId }
+    viewModelScope.launch {
+      if (effDedup.isNotBlank()) {
+        PushNotificationManager.markDedupKeyProcessed(getApplication(), effDedup)
+      }
+      repository.insertNotification(
+        title = title,
+        message = message,
+        type = type.ifBlank { "ANNOUNCEMENT" },
+        imageUrl = imageUrl,
+        actionLink = actionLink,
+        deliveryStatus = "DELIVERED",
+        remoteId = remoteId,
+        dedupKey = effDedup
+      )
     }
   }
 
   fun adminDeleteProduct(id: Long) {
     viewModelScope.launch {
+      clearAdminFeedback()
       repository.deleteProduct(id, currentUser.value)
+        .onSuccess { adminFeedbackMessage.value = "✓ Product deleted across central catalog." }
+        .onFailure { adminErrorMessage.value = it.message ?: "Failed to delete product." }
     }
   }
 
   fun adminUpdateStock(id: Long, newStock: Int) {
     viewModelScope.launch {
+      clearAdminFeedback()
       repository.updateStock(id, newStock, currentUser.value)
+        .onSuccess { adminFeedbackMessage.value = "✓ Stock updated to $newStock & synced." }
+        .onFailure { adminErrorMessage.value = it.message ?: "Failed to update stock." }
     }
   }
 
   fun adminSaveCategory(category: Category) {
     viewModelScope.launch {
+      clearAdminFeedback()
       repository.saveCategory(category, currentUser.value)
+        .onSuccess { adminFeedbackMessage.value = "✓ Category '${category.name}' saved & synced." }
+        .onFailure { adminErrorMessage.value = it.message ?: "Failed to save category." }
+    }
+  }
+
+  fun adminToggleCategoryActive(category: Category, isActive: Boolean) {
+    viewModelScope.launch {
+      clearAdminFeedback()
+      repository.saveCategory(category.copy(isActive = isActive), currentUser.value)
+        .onSuccess {
+          adminFeedbackMessage.value = "✓ Category '${category.name}' ${if (isActive) "activated" else "hidden"} & synced."
+        }
+        .onFailure { adminErrorMessage.value = it.message ?: "Failed to update category." }
     }
   }
 
   fun adminDeleteCategory(id: String) {
     viewModelScope.launch {
+      clearAdminFeedback()
       repository.deleteCategory(id, currentUser.value)
+        .onSuccess { adminFeedbackMessage.value = "✓ Category deleted across central database." }
+        .onFailure { adminErrorMessage.value = it.message ?: "Failed to delete category." }
+    }
+  }
+
+  fun adminSaveBanner(banner: HomeBanner) {
+    viewModelScope.launch {
+      clearAdminFeedback()
+      repository.saveBanner(banner, currentUser.value)
+        .onSuccess { adminFeedbackMessage.value = "✓ Banner '${banner.title}' saved & synced to Android Customer Apps via Firebase Firestore." }
+        .onFailure { adminErrorMessage.value = it.message ?: "Failed to save banner to Firebase Firestore." }
+    }
+  }
+
+  fun adminDeleteBanner(id: Long) {
+    viewModelScope.launch {
+      clearAdminFeedback()
+      repository.deleteBanner(id, currentUser.value)
+        .onSuccess { adminFeedbackMessage.value = "✓ Banner removed across Android Customer Apps." }
+        .onFailure { adminErrorMessage.value = it.message ?: "Failed to delete banner." }
     }
   }
 
   fun adminSaveCoupon(coupon: Coupon) {
     viewModelScope.launch {
+      clearAdminFeedback()
       repository.saveCoupon(coupon, currentUser.value)
+        .onSuccess { adminFeedbackMessage.value = "✓ Coupon '${coupon.code}' saved & synced via Firebase Firestore." }
+        .onFailure { adminErrorMessage.value = it.message ?: "Failed to save coupon to Firebase Firestore." }
+    }
+  }
+
+  fun adminToggleCouponActive(coupon: Coupon, isActive: Boolean) {
+    viewModelScope.launch {
+      clearAdminFeedback()
+      repository.toggleCouponActive(coupon.code, isActive, currentUser.value)
+        .onSuccess {
+          adminFeedbackMessage.value = "✓ Coupon '${coupon.code}' ${if (isActive) "activated" else "paused"} on Firebase Firestore."
+        }
+        .onFailure { adminErrorMessage.value = it.message ?: "Failed to update coupon." }
     }
   }
 
   fun adminDeleteCoupon(code: String) {
     viewModelScope.launch {
+      clearAdminFeedback()
       repository.deleteCoupon(code, currentUser.value)
+        .onSuccess { adminFeedbackMessage.value = "✓ Coupon '$code' deleted from Firebase Firestore." }
+        .onFailure { adminErrorMessage.value = it.message ?: "Failed to delete coupon." }
+    }
+  }
+
+  fun adminSaveFlashSale(
+    sale: FlashSale,
+    onSuccess: () -> Unit = {},
+    onError: (String) -> Unit = {}
+  ) {
+    viewModelScope.launch {
+      clearAdminFeedback()
+      repository.saveFlashSale(sale, currentUser.value)
+        .onSuccess {
+          repository.refreshActiveFlashSaleWindow(System.currentTimeMillis())
+          adminFeedbackMessage.value = "✓ Flash Sale '${sale.title}' saved & synced via Firebase Firestore."
+          onSuccess()
+        }
+        .onFailure {
+          val msg = it.message ?: "Failed to save Flash Sale"
+          adminErrorMessage.value = msg
+          onError(msg)
+        }
+    }
+  }
+
+  fun adminToggleFlashSaleActive(sale: FlashSale, isActive: Boolean) {
+    viewModelScope.launch {
+      clearAdminFeedback()
+      repository.toggleFlashSaleActive(sale, isActive, currentUser.value)
+        .onSuccess {
+          repository.refreshActiveFlashSaleWindow(System.currentTimeMillis())
+          adminFeedbackMessage.value = "✓ Flash Sale '${sale.title}' ${if (isActive) "activated" else "paused"} on Firebase Firestore."
+        }
+        .onFailure {
+          adminErrorMessage.value = it.message ?: "Failed to update Flash Sale status."
+        }
+    }
+  }
+
+  fun adminDeleteFlashSale(sale: FlashSale) {
+    viewModelScope.launch {
+      clearAdminFeedback()
+      repository.deleteFlashSale(sale, currentUser.value)
+        .onSuccess {
+          repository.refreshActiveFlashSaleWindow(System.currentTimeMillis())
+          adminFeedbackMessage.value = "✓ Flash Sale deleted across Android devices."
+        }
+        .onFailure {
+          adminErrorMessage.value = it.message ?: "Failed to delete Flash Sale."
+        }
     }
   }
 
   fun adminUpdateSettings(settings: AppSettings) {
     viewModelScope.launch {
+      clearAdminFeedback()
       repository.updateSettings(settings, currentUser.value)
+        .onSuccess { adminFeedbackMessage.value = "✓ App Store & Delivery Settings saved to Firebase Firestore." }
+        .onFailure { adminErrorMessage.value = it.message ?: "Failed to sync store settings." }
     }
   }
 
@@ -700,7 +1288,8 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
         customerEmail = customerEmail,
         requestType = requestType,
         reason = reason,
-        details = details
+        details = details,
+        userId = currentUser.value?.uid.orEmpty()
       )
       res.onSuccess { onSuccess() }
         .onFailure { onError(it.message ?: "Failed to submit request") }
@@ -775,70 +1364,33 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  // --- Order Tracking & COD Management ---
-  fun adminUpdateOrderTrackingAndStatus(
+  // --- Order Management & Per-Order Courier Details ---
+  fun adminUpdateOrderCourierDetails(
     orderId: Long,
-    status: OrderStatus,
-    trackingNumber: String,
     courier: String,
-    onSuccess: () -> Unit = {},
+    trackingNumber: String,
+    trackingUrl: String,
+    orderStatus: OrderStatus? = null,
+    onSuccess: (CustomerOrder) -> Unit = {},
     onError: (String) -> Unit = {}
   ) {
     viewModelScope.launch {
-      val res = repository.updateOrderTrackingAndStatus(
+      val res = repository.updateOrderCourierDetails(
         orderId = orderId,
-        status = status,
-        trackingNumber = trackingNumber,
         courier = courier,
+        trackingNumber = trackingNumber,
+        trackingUrl = trackingUrl,
+        orderStatus = orderStatus,
         actingUser = currentUser.value
       )
-      res.onSuccess { onSuccess() }
-        .onFailure { onError(it.message ?: "Failed to update order tracking") }
-    }
-  }
-
-  fun adminSaveCourier(courier: CourierCompany) {
-    viewModelScope.launch {
-      repository.saveCourier(courier, currentUser.value)
-    }
-  }
-
-  fun adminDeleteCourier(id: Long) {
-    viewModelScope.launch {
-      repository.deleteCourier(id, currentUser.value)
-    }
-  }
-
-  fun adminUpdateOrderShipmentDetails(
-    orderId: Long,
-    status: OrderStatus,
-    trackingNumber: String,
-    courier: String,
-    currentLocation: String,
-    nextDestination: String,
-    locationDetails: String,
-    shipmentNotes: String,
-    estimatedDeliveryDate: String,
-    shipmentHistory: List<ShipmentCheckpoint>,
-    onSuccess: () -> Unit = {},
-    onError: (String) -> Unit = {}
-  ) {
-    viewModelScope.launch {
-      val res = repository.updateOrderShipmentDetails(
-        orderId = orderId,
-        status = status,
-        trackingNumber = trackingNumber,
-        courier = courier,
-        currentLocation = currentLocation,
-        nextDestination = nextDestination,
-        locationDetails = locationDetails,
-        shipmentNotes = shipmentNotes,
-        estimatedDeliveryDate = estimatedDeliveryDate,
-        shipmentHistory = shipmentHistory,
-        actingUser = currentUser.value
-      )
-      res.onSuccess { onSuccess() }
-        .onFailure { onError(it.message ?: "Failed to update shipment details") }
+      res.onSuccess { updatedOrder ->
+        if (selectedOrder.value?.id == updatedOrder.id) {
+          selectedOrder.value = updatedOrder
+        }
+        onSuccess(updatedOrder)
+      }.onFailure {
+        onError(it.message ?: "Failed to save courier details")
+      }
     }
   }
 
@@ -859,21 +1411,10 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   fun adminUpdateFullOrder(updatedOrder: CustomerOrder, logNote: String, onComplete: (Boolean) -> Unit = {}) {
     viewModelScope.launch {
       val res = repository.updateFullOrder(updatedOrder, logNote, currentUser.value)
-      onComplete(res.isSuccess)
-    }
-  }
-
-  fun trackOrderByIdAndPhone(
-    orderIdQuery: String,
-    phoneQuery: String,
-    onResult: (CustomerOrder?) -> Unit
-  ) {
-    viewModelScope.launch {
-      val found = repository.findOrderByNumberAndPhone(orderIdQuery, phoneQuery)
-      if (found != null) {
-        selectedOrder.value = found
+      if (res.isSuccess && selectedOrder.value?.id == updatedOrder.id) {
+        selectedOrder.value = updatedOrder
       }
-      onResult(found)
+      onComplete(res.isSuccess)
     }
   }
 
@@ -957,6 +1498,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     isOnboardingCompleted.value = true
     currentScreen.value = "main"
     selectedTab.value = 0
+    syncCurrentDevicePushRegistration()
   }
 
   fun register(
@@ -974,18 +1516,16 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
       authLoading.value = false
 
       result.onSuccess { user ->
-        val sessionToken = java.util.UUID.randomUUID().toString()
-        sharedPrefs.edit()
-          .putString("active_user_uid", user.uid)
-          .putString("session_token", sessionToken)
-          .putLong("session_expires_at", System.currentTimeMillis() + 30L * 24 * 3600 * 1000L)
-          .putBoolean("onboarding_completed", true)
-          .apply()
+        sessionManager.saveSession(user)
 
         isOnboardingCompleted.value = true
         currentUser.value = user
         isUserLoggedIn.value = true
+        supabaseAuthEmail.value = repository.getSupabaseAuthEmail()
+        isSupabaseSessionAuthenticated.value = repository.isSupabaseCloudAuthenticated()
         repository.mergeGuestCartOnLogin(user)
+        launch { repository.syncFirebaseAuthSession(user, forceRefresh = true) }
+        syncCurrentDevicePushRegistration()
 
         checkoutForm.value = checkoutForm.value.copy(
           fullName = user.username,
@@ -995,6 +1535,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
         authSuccessMessage.value = "Account created successfully. Welcome to Arshad Collection!"
         currentScreen.value = "main"
         selectedTab.value = 0
+        refreshSpinStatus()
         onSuccess()
       }.onFailure { error ->
         authError.value = error.message ?: "Failed to register account."
@@ -1017,18 +1558,16 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
       authLoading.value = false
 
       result.onSuccess { user ->
-        val sessionToken = java.util.UUID.randomUUID().toString()
-        sharedPrefs.edit()
-          .putString("active_user_uid", user.uid)
-          .putString("session_token", sessionToken)
-          .putLong("session_expires_at", System.currentTimeMillis() + 30L * 24 * 3600 * 1000L)
-          .putBoolean("onboarding_completed", true)
-          .apply()
+        sessionManager.saveSession(user)
 
         isOnboardingCompleted.value = true
         currentUser.value = user
         isUserLoggedIn.value = true
+        supabaseAuthEmail.value = repository.getSupabaseAuthEmail()
+        isSupabaseSessionAuthenticated.value = repository.isSupabaseCloudAuthenticated()
         repository.mergeGuestCartOnLogin(user)
+        launch { repository.syncFirebaseAuthSession(user, forceRefresh = true) }
+        syncCurrentDevicePushRegistration()
 
         // Pre-fill checkout form with user details and saved address
         val savedAddr = repository.savedAddressDao.getAddressForUserSync(user.uid)
@@ -1052,6 +1591,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
         authSuccessMessage.value = "Welcome back, ${user.username}!"
         currentScreen.value = "main"
         selectedTab.value = 0
+        refreshSpinStatus()
         onSuccess()
       }.onFailure {
         // Enforce safe credential error without revealing internal state
@@ -1061,17 +1601,21 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun logout() {
-    sharedPrefs.edit()
-      .remove("active_user_uid")
-      .remove("session_token")
-      .remove("session_expires_at")
-      .apply()
+    sessionManager.clearActiveSession()
+    repository.clearSupabaseAuthSession()
+    supabaseAuthEmail.value = ""
+    isSupabaseSessionAuthenticated.value = false
+    supabaseAuthError.value = null
 
     currentUser.value = null
     isUserLoggedIn.value = false
     authError.value = null
     authSuccessMessage.value = null
+    removeSpinCoupon()
     currentScreen.value = "login"
+    viewModelScope.launch { repository.syncFirebaseAuthSession(null) }
+    syncCurrentDevicePushRegistration()
+    refreshSpinStatus()
   }
 
   fun clearAuthMessages() {
@@ -1221,7 +1765,10 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   // --- AI Assistant State & Actions ---
-  private val geminiAiService = com.example.data.ai.GeminiAiService()
+  internal var geminiAiService = com.example.data.ai.GeminiAiService()
+  private var activeAiJob: kotlinx.coroutines.Job? = null
+  private var aiRequestSeq: Long = 0L
+
   val isAiAssistantOpen = MutableStateFlow(false)
   val isAiThinking = MutableStateFlow(false)
 
@@ -1250,6 +1797,10 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun clearAiChat() {
+    aiRequestSeq++
+    activeAiJob?.cancel()
+    activeAiJob = null
+    isAiThinking.value = false
     aiMessages.value = listOf(initialAiWelcomeMessage)
   }
 
@@ -1257,51 +1808,189 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     val prompt = userPrompt.trim()
     if (prompt.isBlank() || isAiThinking.value) return
 
+    val historyBeforePrompt = aiMessages.value
     val userMsg = com.example.data.ai.ChatMessage(
       sender = com.example.data.ai.ChatSender.USER,
       text = prompt
     )
 
-    aiMessages.value = aiMessages.value + userMsg
+    aiMessages.value = historyBeforePrompt + userMsg
+    launchAiGeneration(prompt = prompt, historyBeforePrompt = historyBeforePrompt)
+  }
+
+  fun retryAiMessage(failedMessage: com.example.data.ai.ChatMessage) {
+    if (isAiThinking.value) return
+
+    val currentList = aiMessages.value
+    val failedIdx = currentList.indexOfFirst { it.id == failedMessage.id }
+    val promptToRetry = failedMessage.retryPrompt.ifBlank {
+      val searchRange = if (failedIdx > 0) currentList.subList(0, failedIdx) else currentList
+      searchRange.lastOrNull { it.sender == com.example.data.ai.ChatSender.USER }?.text.orEmpty()
+    }.trim()
+
+    if (promptToRetry.isBlank()) return
+
+    val historyWithoutFailed = if (failedIdx >= 0) {
+      currentList.filterIndexed { index, _ -> index != failedIdx }
+    } else {
+      currentList
+    }
+    val historyBeforePrompt = if (
+      historyWithoutFailed.lastOrNull()?.sender == com.example.data.ai.ChatSender.USER &&
+      historyWithoutFailed.lastOrNull()?.text?.trim() == promptToRetry
+    ) {
+      historyWithoutFailed.dropLast(1)
+    } else {
+      historyWithoutFailed
+    }
+
+    aiMessages.value = historyWithoutFailed
+    launchAiGeneration(prompt = promptToRetry, historyBeforePrompt = historyBeforePrompt)
+  }
+
+  private fun launchAiGeneration(
+    prompt: String,
+    historyBeforePrompt: List<com.example.data.ai.ChatMessage>
+  ) {
+    val requestId = ++aiRequestSeq
+    val assistantMsgId = java.util.UUID.randomUUID().toString()
+    val whatsappSupportNumber = appSettings.value.whatsappNumber.ifBlank { "03413399629" }
+
+    val streamingPlaceholder = com.example.data.ai.ChatMessage(
+      id = assistantMsgId,
+      sender = com.example.data.ai.ChatSender.ASSISTANT,
+      text = "",
+      status = com.example.data.ai.AiResponseStatus.STREAMING,
+      retryPrompt = prompt
+    )
+    aiMessages.update { it + streamingPlaceholder }
     isAiThinking.value = true
 
-    viewModelScope.launch {
+    activeAiJob = viewModelScope.launch {
       try {
         val currentProducts = allProducts.value
         val currentSettings = appSettings.value
         val userOrders = customerOrders.value.filter { it.userId == currentUser.value?.uid }
         val name = currentUser.value?.username
 
-        val (responseText, recommendedProducts) = geminiAiService.generateResponse(
+        val outcome = geminiAiService.streamResponse(
           userPrompt = prompt,
-          chatHistory = aiMessages.value,
+          chatHistory = historyBeforePrompt,
           allProducts = currentProducts,
           settings = currentSettings,
           recentOrders = userOrders,
-          customerName = name
+          customerName = name,
+          onPartialText = { partialText ->
+            if (requestId == aiRequestSeq) {
+              aiMessages.update { list ->
+                list.map { msg ->
+                  if (msg.id == assistantMsgId) {
+                    msg.copy(
+                      text = partialText,
+                      status = com.example.data.ai.AiResponseStatus.STREAMING
+                    )
+                  } else msg
+                }
+              }
+            }
+          }
         )
 
-        val assistantMsg = com.example.data.ai.ChatMessage(
-          sender = com.example.data.ai.ChatSender.ASSISTANT,
-          text = responseText,
-          recommendedProducts = recommendedProducts,
-          showWhatsAppButton = responseText.contains("WhatsApp", ignoreCase = true) ||
-            prompt.contains("whatsapp", ignoreCase = true) ||
-            prompt.contains("contact", ignoreCase = true) ||
-            prompt.contains("help", ignoreCase = true)
-        )
+        if (requestId != aiRequestSeq) return@launch
 
-        aiMessages.value = aiMessages.value + assistantMsg
+        if (outcome.isComplete) {
+          val finalAssistantMsg = com.example.data.ai.ChatMessage(
+            id = assistantMsgId,
+            sender = com.example.data.ai.ChatSender.ASSISTANT,
+            text = outcome.text,
+            recommendedProducts = outcome.recommendedProducts,
+            isError = false,
+            showWhatsAppButton = outcome.text.contains("WhatsApp", ignoreCase = true) ||
+              prompt.contains("whatsapp", ignoreCase = true) ||
+              prompt.contains("contact", ignoreCase = true) ||
+              prompt.contains("help", ignoreCase = true),
+            status = com.example.data.ai.AiResponseStatus.COMPLETED,
+            errorType = com.example.data.ai.AiErrorType.NONE,
+            finishReason = outcome.finishReason,
+            canRetry = false,
+            retryPrompt = prompt
+          )
+          aiMessages.update { list ->
+            list.map { if (it.id == assistantMsgId) finalAssistantMsg else it }
+          }
+        } else {
+          // Never mark an incomplete or interrupted response as successfully completed.
+          val hasPartial = outcome.text.isNotBlank()
+          val incompleteStatus = if (hasPartial) {
+            com.example.data.ai.AiResponseStatus.INCOMPLETE
+          } else {
+            com.example.data.ai.AiResponseStatus.ERROR
+          }
+          val displayBody = if (hasPartial) {
+            outcome.text
+          } else {
+            outcome.userFriendlyErrorMessage.ifBlank {
+              "Jawab receive karne mein masla aaya. Baraye meherbani Retry dabayein ya WhatsApp ($whatsappSupportNumber) par rabta karein."
+            }
+          }
+          val noticeText = if (hasPartial) outcome.userFriendlyErrorMessage else ""
+
+          val incompleteAssistantMsg = com.example.data.ai.ChatMessage(
+            id = assistantMsgId,
+            sender = com.example.data.ai.ChatSender.ASSISTANT,
+            text = displayBody,
+            recommendedProducts = outcome.recommendedProducts,
+            isError = true,
+            showWhatsAppButton = true,
+            status = incompleteStatus,
+            errorType = outcome.errorType,
+            errorNotice = noticeText,
+            finishReason = outcome.finishReason,
+            canRetry = true,
+            retryPrompt = prompt
+          )
+          aiMessages.update { list ->
+            list.map { if (it.id == assistantMsgId) incompleteAssistantMsg else it }
+          }
+        }
+      } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
       } catch (e: Exception) {
-        val errorMsg = com.example.data.ai.ChatMessage(
-          sender = com.example.data.ai.ChatSender.ASSISTANT,
-          text = "I'm having a little trouble fetching the latest update right now. You can chat directly with our WhatsApp care team at 03413399629 for immediate assistance.",
-          isError = true,
-          showWhatsAppButton = true
-        )
-        aiMessages.value = aiMessages.value + errorMsg
+        if (requestId == aiRequestSeq) {
+          aiMessages.update { list ->
+            list.map { msg ->
+              if (msg.id == assistantMsgId) {
+                val hasPartial = msg.text.isNotBlank()
+                msg.copy(
+                  text = if (hasPartial) {
+                    msg.text
+                  } else {
+                    "Internet ya server ki wajah se jawab mukammal nahi ho saka. Baraye meherbani Retry dabayein ya WhatsApp Care ($whatsappSupportNumber) se rabta karein."
+                  },
+                  isError = true,
+                  showWhatsAppButton = true,
+                  status = if (hasPartial) {
+                    com.example.data.ai.AiResponseStatus.INCOMPLETE
+                  } else {
+                    com.example.data.ai.AiResponseStatus.ERROR
+                  },
+                  errorType = com.example.data.ai.AiErrorType.STREAM_INTERRUPTED,
+                  errorNotice = if (hasPartial) {
+                    "Jawab aate waqt connection disconnect ho gaya. Complete karne ke liye Retry dabayein."
+                  } else {
+                    ""
+                  },
+                  canRetry = true,
+                  retryPrompt = prompt
+                )
+              } else msg
+            }
+          }
+        }
       } finally {
-        isAiThinking.value = false
+        if (requestId == aiRequestSeq) {
+          isAiThinking.value = false
+        }
       }
     }
   }
@@ -1440,7 +2129,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   fun setMarketingNotifications(enabled: Boolean) {
     marketingNotifications.value = enabled
     sharedPrefs.edit().putBoolean("marketing_notifications", enabled).apply()
-    PushNotificationManager.updateFcmSubscription(getApplication(), enabled)
+    syncCurrentDevicePushRegistration()
   }
 
   fun setOrderSmsAlerts(enabled: Boolean) {
@@ -1469,6 +2158,115 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
           appendLine("    - ${item.productName} (Qty: ${item.quantity}, Price: Rs. ${item.unitPrice})")
         }
       }
+    }
+  }
+
+  // --- 9. Spin & Win Feature ---
+  val spinStatus = MutableStateFlow(SpinStatus())
+  val isSpinPopupOpen = MutableStateFlow(false)
+  val isSpinLoading = MutableStateFlow(false)
+  val isSpinAnimating = MutableStateFlow(false)
+  val pendingSpinAnimationResult = MutableStateFlow<SpinWheelResult?>(null)
+  val spinResult = MutableStateFlow<SpinWheelResult?>(null)
+  val spinErrorMessage = MutableStateFlow<String?>(null)
+  val isSpinMuted = MutableStateFlow(sharedPrefs.getBoolean("spin_muted", false))
+  val spinCountdownText = MutableStateFlow("")
+
+  fun refreshSpinStatus() {
+    viewModelScope.launch {
+      repository.fetchSpinStatus().onSuccess { status ->
+        spinStatus.value = status
+        updateSpinCountdownTick()
+      }
+    }
+  }
+
+  fun openSpinPopup() {
+    spinErrorMessage.value = null
+    spinResult.value = null
+    pendingSpinAnimationResult.value = null
+    isSpinAnimating.value = false
+    isSpinPopupOpen.value = true
+    refreshSpinStatus()
+  }
+
+  fun closeSpinPopup() {
+    isSpinPopupOpen.value = false
+    isSpinLoading.value = false
+    isSpinAnimating.value = false
+    pendingSpinAnimationResult.value = null
+    spinResult.value = null
+    spinErrorMessage.value = null
+  }
+
+  fun openLoginFromSpin() {
+    isSpinPopupOpen.value = false
+    isSpinLoading.value = false
+    isSpinAnimating.value = false
+    pendingSpinAnimationResult.value = null
+    spinResult.value = null
+    spinErrorMessage.value = null
+    currentScreen.value = "login"
+  }
+
+  fun toggleSpinMute() {
+    val next = !isSpinMuted.value
+    isSpinMuted.value = next
+    sharedPrefs.edit().putBoolean("spin_muted", next).apply()
+  }
+
+  fun requestSpinWheel() {
+    if (!isUserLoggedIn.value) {
+      spinErrorMessage.value = SpinErrorMapper.mapSpinError("LOGIN_REQUIRED")
+      return
+    }
+    if (isSpinLoading.value || isSpinAnimating.value) return
+
+    viewModelScope.launch {
+      isSpinLoading.value = true
+      spinErrorMessage.value = null
+      spinResult.value = null
+
+      val res = repository.spinWheel()
+      isSpinLoading.value = false
+
+      res.onSuccess { result ->
+        spinStatus.value = spinStatus.value.copy(
+          canSpin = false,
+          nextSpinAt = result.nextSpinAt ?: spinStatus.value.nextSpinAt
+        )
+        updateSpinCountdownTick()
+        isSpinAnimating.value = true
+        pendingSpinAnimationResult.value = result
+      }.onFailure { err ->
+        spinErrorMessage.value = err.message ?: SpinErrorMapper.mapSpinError(null)
+        refreshSpinStatus()
+      }
+    }
+  }
+
+  fun onSpinAnimationFinished(result: SpinWheelResult) {
+    pendingSpinAnimationResult.value = null
+    isSpinAnimating.value = false
+    spinResult.value = result
+    updateSpinCountdownTick()
+  }
+
+  private fun updateSpinCountdownTick() {
+    val status = spinStatus.value
+    val targetMs = SpinWheelGeometry.parseIsoTimestampMillis(status.nextSpinAt)
+    if (targetMs == null) {
+      spinCountdownText.value = ""
+      return
+    }
+    val remaining = targetMs - System.currentTimeMillis()
+    if (remaining <= 0L) {
+      spinCountdownText.value = ""
+      if (!status.canSpin && !isSpinAnimating.value && status.enabled) {
+        spinStatus.value = status.copy(canSpin = true)
+      }
+    } else {
+      spinCountdownText.value = SpinWheelGeometry.formatCountdownHhMmSs(remaining)
     }
   }
 }

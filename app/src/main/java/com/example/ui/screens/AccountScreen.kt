@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -34,10 +36,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import com.example.data.model.DiscountType
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ShopViewModel
 import com.example.util.AppLanguage
+import com.example.util.CurrencyFormatter
 import com.example.util.LocalizationManager
 import com.example.util.WhatsAppHelper
 
@@ -57,6 +61,8 @@ fun AccountScreen(
   val userReturnRequests by viewModel.userReturnRequests.collectAsState()
   val userDeletionRequest by viewModel.userDeletionRequest.collectAsState()
   val savedAddress by viewModel.userSavedAddress.collectAsState()
+  val activeCoupons by viewModel.activeCoupons.collectAsState()
+  val firebaseAuthState by viewModel.firebaseAuthState.collectAsState()
 
   val context = LocalContext.current
 
@@ -77,6 +83,13 @@ fun AccountScreen(
   val userAlerts by viewModel.userAlerts.collectAsState()
   val marketingNotifications by viewModel.marketingNotifications.collectAsState()
   val orderSmsAlerts by viewModel.orderSmsAlerts.collectAsState()
+  val showInboxFromVm by viewModel.showNotificationsInbox.collectAsState()
+
+  LaunchedEffect(showInboxFromVm) {
+    if (showInboxFromVm) {
+      showNotificationsDialog = true
+    }
+  }
 
   var showLanguageDialog by remember { mutableStateOf(false) }
   var showThemeDialog by remember { mutableStateOf(false) }
@@ -152,7 +165,7 @@ fun AccountScreen(
                   fontSize = 16.sp
                 )
                 Text(
-                  text = "Sign in to sync your cart & track orders across devices",
+                  text = "Sign in to sync your cart & view your orders across devices",
                   color = TextSecondaryDark,
                   fontSize = 11.sp
                 )
@@ -231,7 +244,10 @@ fun AccountScreen(
           title = "Alerts",
           subtitle = "${notifications.size} Updates",
           icon = Icons.Outlined.Notifications,
-          onClick = { showNotificationsDialog = true },
+          onClick = {
+            showNotificationsDialog = true
+            viewModel.openNotificationsInbox()
+          },
           modifier = Modifier.weight(1f)
         )
       }
@@ -272,34 +288,50 @@ fun AccountScreen(
 
           Divider(color = BlackDivider)
 
-          // Active Coupons strip
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-          ) {
-            listOf(
-              Triple("WELCOME10", "10% OFF", "Min. Rs. 1,500"),
-              Triple("LUXURY20", "20% OFF", "Min. Rs. 3,500"),
-              Triple("FREESHIP", "FREE SHIP", "Min. Rs. 2,000")
-            ).forEach { (code, disc, minSpend) ->
-              Surface(
-                onClick = {
-                  val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                  clipboard.setPrimaryClip(ClipData.newPlainText("Coupon Code", code))
-                  Toast.makeText(context, "Coupon $code copied!", Toast.LENGTH_SHORT).show()
-                },
-                shape = RoundedCornerShape(6.dp),
-                color = BlackSurfaceVariant,
-                border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f)),
-                modifier = Modifier.weight(1f)
-              ) {
-                Column(
-                  modifier = Modifier.padding(8.dp),
-                  horizontalAlignment = Alignment.CenterHorizontally
+          // Active Coupons strip (synced live from Supabase & Admin Panel)
+          if (activeCoupons.isEmpty()) {
+            Text(
+              text = "No active voucher codes available right now. Check back soon or try Spin & Win!",
+              color = TextMutedDark,
+              fontSize = 11.sp
+            )
+          } else {
+            LazyRow(
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("account_active_coupons_row"),
+              horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              items(activeCoupons, key = { it.code }) { coupon ->
+                val discLabel = if (coupon.discountType == DiscountType.PERCENTAGE) {
+                  "${coupon.discountValue.toInt()}% OFF"
+                } else {
+                  "Rs. ${coupon.discountValue.toInt()} OFF"
+                }
+                val minSpendLabel = if (coupon.minOrderAmount > 0.0) {
+                  "Min. ${CurrencyFormatter.format(coupon.minOrderAmount)}"
+                } else {
+                  "No minimum"
+                }
+                Surface(
+                  onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Coupon Code", coupon.code))
+                    Toast.makeText(context, "Coupon ${coupon.code} copied!", Toast.LENGTH_SHORT).show()
+                  },
+                  shape = RoundedCornerShape(6.dp),
+                  color = BlackSurfaceVariant,
+                  border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f)),
+                  modifier = Modifier.widthIn(min = 104.dp)
                 ) {
-                  Text(code, color = GoldPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
-                  Text(disc, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 9.sp)
-                  Text(minSpend, color = TextSecondaryDark, fontSize = 8.sp)
+                  Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                  ) {
+                    Text(coupon.code, color = GoldPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                    Text(discLabel, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 9.sp)
+                    Text(minSpendLabel, color = TextSecondaryDark, fontSize = 8.sp)
+                  }
                 }
               }
             }
@@ -444,7 +476,8 @@ fun AccountScreen(
             onClick = {
               WhatsAppHelper.openWhatsApp(
                 context,
-                "Assalam-o-Alaikum Arshad Collection, I need customer support regarding my shopping / order."
+                "Assalam-o-Alaikum Arshad Collection, I need customer support regarding my shopping / order.",
+                appSettings.whatsappNumber.ifBlank { "03413399629" }
               )
             }
           )
@@ -636,7 +669,7 @@ fun AccountScreen(
 
             Column(modifier = Modifier.weight(1f)) {
               Text("Admin & Merchant Portal", fontWeight = FontWeight.Bold, color = GoldPrimary, fontSize = 14.sp)
-              Text("Manage products, orders, COD tracking, returns & deletions", color = TextSecondaryDark, fontSize = 11.sp)
+              Text("Manage products, orders, courier details, returns & deletions", color = TextSecondaryDark, fontSize = 11.sp)
             }
 
             Icon(imageVector = Icons.Default.ChevronRight, contentDescription = null, tint = GoldPrimary)
@@ -655,13 +688,19 @@ fun AccountScreen(
       text = {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           item {
-            FaqItem("How do I pay?", "We offer Cash on Delivery (COD) across Pakistan. You can also pay via Direct Bank Transfer, JazzCash, or EasyPaisa.")
+            val enabledMethods = viewModel.enabledPaymentMethods(appSettings).joinToString(", ")
+            FaqItem("How do I pay?", "Accepted payment methods at checkout: $enabledMethods.")
           }
           item {
             FaqItem("How long does delivery take?", "Standard delivery takes 2 to 4 business days to all major cities in Pakistan (Karachi, Lahore, Islamabad, Faisalabad, Multan, Peshawar, etc.).")
           }
           item {
-            FaqItem("Is there free shipping?", "Yes, all orders above Rs. 3,000 qualify for 100% Free Nationwide Delivery!")
+            val shippingAnswer = if (appSettings.isFreeDeliveryEnabled) {
+              "Yes, all orders of ${CurrencyFormatter.format(appSettings.freeDeliveryThreshold)} or more qualify for Free Nationwide Delivery! Otherwise standard delivery is ${CurrencyFormatter.format(appSettings.defaultDeliveryFee)}."
+            } else {
+              "Standard nationwide delivery charges are ${CurrencyFormatter.format(appSettings.defaultDeliveryFee)} across Pakistan."
+            }
+            FaqItem("Is there free shipping?", shippingAnswer)
           }
           item {
             FaqItem("Can I exchange or return?", "Yes! We offer a 7-day hassle-free exchange policy for any defect or sizing issue.")
@@ -704,7 +743,7 @@ fun AccountScreen(
           )
 
           Text(
-            "Arshad Collection™ is a premium online retail and reselling enterprise founded by Arshad Ahmed, headquartered in Mithi, Tharparkar, Sindh, Pakistan. Built on the core values of Style • Quality • Trust, we deliver premium Men's and Women's Eastern apparel, luxury home textiles, authentic cultural handicrafts, footwear, and accessories to households across Pakistan.",
+            appSettings.aboutText,
             color = TextSecondaryDark,
             fontSize = 13.sp,
             lineHeight = 19.sp,
@@ -714,11 +753,11 @@ fun AccountScreen(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp)
           ) {
-            Text("Founder & Owner: Arshad Ahmed", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text("Store Location: Mithi, Tharparkar, Sindh, Pakistan", color = Color.White, fontSize = 12.sp)
-            Text("Official Website: https://www.arshadcollection.store", color = GoldPrimary, fontSize = 12.sp)
-            Text("WhatsApp Support: 0341-3399629", color = WhatsAppGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text("Official Email: info@arshadcollection.store", color = GoldPrimary, fontSize = 12.sp)
+            Text("Founder & Owner: ${appSettings.ownerName}", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("Store Location: ${appSettings.storeLocation}", color = Color.White, fontSize = 12.sp)
+            Text("Official Website: ${appSettings.websiteUrl}", color = GoldPrimary, fontSize = 12.sp)
+            Text("WhatsApp Support: ${appSettings.whatsappNumber}", color = WhatsAppGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("Official Email: ${appSettings.supportEmail}", color = GoldPrimary, fontSize = 12.sp)
           }
         }
       },
@@ -738,8 +777,10 @@ fun AccountScreen(
       customerDefaultName = currentUser?.username ?: "",
       customerDefaultPhone = "",
       customerDefaultEmail = currentUser?.email ?: "",
+      firebaseAuthState = firebaseAuthState,
+      onFirebaseAuthCompleted = { viewModel.onFirebaseGoogleAuthCompleted() },
       onDismiss = { showReturnPolicyDialog = false },
-      onSubmitRequest = { orderNo, name, phone, email, type, reason, details ->
+      onSubmitRequest = { orderNo, name, phone, email, type, reason, details, onSuccess, onError ->
         viewModel.submitReturnExchangeRequest(
           orderNumber = orderNo,
           customerName = name,
@@ -747,7 +788,9 @@ fun AccountScreen(
           customerEmail = email,
           requestType = type,
           reason = reason,
-          details = details
+          details = details,
+          onSuccess = onSuccess,
+          onError = onError
         )
       }
     )
@@ -764,6 +807,8 @@ fun AccountScreen(
   if (showDeleteAccountDialog) {
     AccountDeletionDialog(
       userEmail = currentUser?.email ?: "Guest",
+      firebaseAuthState = firebaseAuthState,
+      onFirebaseAuthCompleted = { viewModel.onFirebaseGoogleAuthCompleted() },
       onDismiss = { showDeleteAccountDialog = false },
       onConfirmDeletion = { reason ->
         showDeleteAccountDialog = false
@@ -803,7 +848,10 @@ fun AccountScreen(
   // Notifications Dialog
   if (showNotificationsDialog) {
     AlertDialog(
-      onDismissRequest = { showNotificationsDialog = false },
+      onDismissRequest = {
+        showNotificationsDialog = false
+        viewModel.closeNotificationsInbox()
+      },
       containerColor = BlackSurface,
       title = {
         Row(
@@ -822,11 +870,21 @@ fun AccountScreen(
             items(notifications) { notif ->
               Card(
                 colors = CardDefaults.cardColors(containerColor = BlackCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder)
+                border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+                modifier = if (notif.actionLink.startsWith("http://") || notif.actionLink.startsWith("https://")) {
+                  Modifier.clickable {
+                    try {
+                      context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(notif.actionLink)))
+                    } catch (_: Exception) {}
+                  }
+                } else Modifier
               ) {
-                Column(modifier = Modifier.padding(10.dp)) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                   Text(notif.title, color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                   Text(notif.message, color = TextSecondaryDark, fontSize = 12.sp)
+                  if (notif.actionLink.startsWith("http://") || notif.actionLink.startsWith("https://")) {
+                    Text("Tap to open offer →", color = GoldPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                  }
                 }
               }
             }
@@ -834,7 +892,13 @@ fun AccountScreen(
         }
       },
       confirmButton = {
-        Button(onClick = { showNotificationsDialog = false }, colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)) {
+        Button(
+          onClick = {
+            showNotificationsDialog = false
+            viewModel.closeNotificationsInbox()
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)
+        ) {
           Text("Close")
         }
       }

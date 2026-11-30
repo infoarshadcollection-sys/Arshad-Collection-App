@@ -1,14 +1,25 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
+import com.example.data.firebase.FirebaseAuthBridge
+import com.example.data.firebase.FirebaseAuthBridgeState
+import com.example.data.firebase.FirebaseOperationsDataSource
+import com.example.data.firebase.FirestoreOperationsDataSource
+import com.example.data.firebase.FirestoreSyncSnapshot
 import com.example.data.local.*
 import com.example.data.model.*
 import com.example.data.supabase.*
 import com.example.util.CurrencyFormatter
+import com.example.util.FirebaseTelemetryManager
 import com.example.util.PushNotificationManager
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -19,10 +30,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class ArshadRepository(
   private val database: ArshadDatabase,
-  val context: Context? = null
+  val context: Context? = null,
+  private val firebaseDataSourceOverride: FirebaseOperationsDataSource? = null
 ) {
   private val TAG = "ArshadRepository"
 
@@ -42,9 +55,12 @@ class ArshadRepository(
   private val accountDeletionDao = database.accountDeletionDao()
   private val passwordResetDao = database.passwordResetDao()
   val savedAddressDao = database.savedAddressDao()
-  val productAlertDao = database.productAlertDao()
+  private val productAlertDao = database.productAlertDao()
+  private val flashSaleDao = database.flashSaleDao()
+  private val remoteSavedOrderIds = ConcurrentHashMap<String, String>()
+  private val flashSaleEvaluationMs = MutableStateFlow(System.currentTimeMillis())
 
-  // Supabase Integration Components
+  // Supabase Integration Components (Website-shared Catalog, Categories, Customers, Orders, Reviews, Notifications, Spin & Win)
   val supabaseConfig: SupabaseConfig? = context?.let { SupabaseConfig(it) }
   val supabaseClient: SupabaseClient? = supabaseConfig?.let { SupabaseClient(it) }
   val supabaseEmailService: SupabaseEmailService? = supabaseConfig?.let { SupabaseEmailService(it) }
@@ -53,41 +69,82 @@ class ArshadRepository(
       SupabaseRealtimeManager(supabaseConfig, supabaseClient)
     } else null
 
+  // Firebase Firestore Components (Android-only Flash Sales, Banners, Coupons, Settings, Returns, Account Deletions)
+  private val isRobolectricTestEnv: Boolean =
+    Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
+  val firebaseAuthBridge: FirebaseAuthBridge? =
+    if (context != null && !isRobolectricTestEnv) {
+      FirebaseAuthBridge(context, supabaseConfig, supabaseClient)
+    } else null
+
+  private val firebaseDataSource: FirebaseOperationsDataSource? =
+    firebaseDataSourceOverride
+      ?: if (firebaseAuthBridge != null && !isRobolectricTestEnv) {
+        context?.let { ctx ->
+          FirestoreOperationsDataSource(ctx, firebaseAuthBridge).takeIf { it.isAvailable() }
+        }
+      } else null
+
+  private val firestoreExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+    Log.w(TAG, "Firestore background sync error: ${throwable.message}")
+    FirebaseTelemetryManager.recordNonFatal(context, TAG, throwable)
+  }
+
+  private val firestoreScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + firestoreExceptionHandler)
+  private var publicFirestoreSyncJob: Job? = null
+  private var userScopedFirestoreSyncJob: Job? = null
+  private val _fallbackSyncSnapshot = MutableStateFlow(FirestoreSyncSnapshot())
+  val firebaseSyncSnapshot: StateFlow<FirestoreSyncSnapshot>
+    get() = firebaseDataSource?.syncSnapshot ?: _fallbackSyncSnapshot.asStateFlow()
+
+  val firebaseAuthState: StateFlow<FirebaseAuthBridgeState>
+    get() = firebaseAuthBridge?.state ?: MutableStateFlow(FirebaseAuthBridgeState.SignedOut).asStateFlow()
+
   private val _syncStatus = MutableStateFlow<SupabaseSyncStatus>(SupabaseSyncStatus.Idle)
   val syncStatus: StateFlow<SupabaseSyncStatus> = _syncStatus.asStateFlow()
 
   private val _lastSyncTime = MutableStateFlow<Long>(0L)
   val lastSyncTime: StateFlow<Long> = _lastSyncTime.asStateFlow()
 
+  val selfHealingStatus: StateFlow<SelfHealingStatus>? = supabaseClient?.selfHealingStatus
+
   private val syncMutex = Mutex()
   @Volatile
   private var lastSyncAttemptMs: Long = 0L
+  private val _remoteCustomerProfiles = MutableStateFlow<List<CustomerProfileSummary>>(emptyList())
 
   init {
     supabaseRealtimeManager?.setListener(object : SupabaseRealtimeListener {
       override fun onProductUpserted(product: Product) {
         CoroutineScope(Dispatchers.IO).launch {
-          if (product.isActive) {
-            val existing = if (product.id > 0) productDao.getProductById(product.id) else null
-            val isNewOrPublished = existing == null || !existing.isActive
-            productDao.insertProduct(toProductEntity(product))
-            Log.d("ArshadRepository", "Realtime Sync: Inserted/Updated product '${product.name}' (id=${product.id})")
+          val supaKey = product.supabaseId.ifBlank { product.id.toString() }
+          val existing = productDao.getProductBySupabaseId(supaKey)
+            ?: if (product.id > 0L) productDao.getProductById(product.id) else null
+          val assignedId = existing?.id ?: allocateLocalProductId(supaKey, preferredId = product.id)
+          val entity = toProductEntity(product.copy(id = assignedId, supabaseId = supaKey))
+          val isNewOrPublished = product.isActive && (existing == null || !existing.isActive)
 
-            if (isNewOrPublished && context != null) {
-              insertNotification(
-                title = "✨ New Arrival: ${product.name}",
-                message = "Now available at Arshad Collection! Rs. ${product.price.toLong()} - Tap to explore now.",
-                type = "NEW_PRODUCT"
+          productDao.insertProduct(entity)
+          Log.d(TAG, "Realtime Sync: Upserted product '${product.name}' (id=$assignedId, active=${product.isActive})")
+
+          if (isNewOrPublished && context != null) {
+            val productDedup = "new_product_$supaKey"
+            val inserted = insertNotification(
+              title = "✨ New Arrival: ${product.name}",
+              message = "Now available at Arshad Collection! Rs. ${product.price.toLong()} - Tap to explore now.",
+              type = "NEW_PRODUCT",
+              imageUrl = product.images.firstOrNull().orEmpty(),
+              dedupKey = productDedup
+            )
+            if (inserted) {
+              PushNotificationManager.showNewProductNotification(
+                context = context,
+                product = product.copy(id = assignedId, supabaseId = supaKey),
+                force = false,
+                dedupKey = productDedup
               )
-              PushNotificationManager.showNewProductNotification(context, product, force = false)
             }
-          } else {
-            // Requirement 6: When unpublished, product no longer appears as available
-            productDao.deleteProductById(product.id)
-            if (product.supabaseId.isNotBlank()) {
-              productDao.deleteProductBySupabaseId(product.supabaseId)
-            }
-            Log.d("ArshadRepository", "Realtime Sync: Removed unpublished product '${product.name}'")
           }
         }
       }
@@ -99,7 +156,7 @@ class ArshadRepository(
           if (numericId != null) {
             productDao.deleteProductById(numericId)
           }
-          Log.d("ArshadRepository", "Realtime Sync: Deleted product supabaseId='$supabaseId'")
+          Log.d(TAG, "Realtime Sync: Deleted product supabaseId='$supabaseId'")
         }
       }
 
@@ -128,17 +185,352 @@ class ArshadRepository(
                 title = title,
                 message = body,
                 orderNumber = order?.orderNumber ?: orderNumber,
-                force = true
+                force = true,
+                dedupKey = "order_${order?.orderNumber ?: orderNumber}"
               )
             }
           }
         }
       }
 
+      override fun onOrderDeleted(orderNumber: String) {
+        if (orderNumber.isBlank()) return
+        CoroutineScope(Dispatchers.IO).launch {
+          orderDao.deleteOrderByNumber(orderNumber)
+          Log.d(TAG, "Realtime Sync: Deleted order '$orderNumber'")
+        }
+      }
+
+      override fun onNotificationReceived(notification: RemoteNotificationRecord) {
+        CoroutineScope(Dispatchers.IO).launch {
+          val localDeviceId = context?.let { PushNotificationManager.getOrCreateDeviceId(it) }.orEmpty()
+          val effDedup = notification.dedupKey.ifBlank { notification.id }
+          if (notification.senderDeviceId.isNotBlank() && notification.senderDeviceId == localDeviceId) {
+            if (context != null && effDedup.isNotBlank()) {
+              PushNotificationManager.markDedupKeyProcessed(context, effDedup)
+            }
+            Log.d(TAG, "Realtime: Ignoring self-originated broadcast echo (${notification.id})")
+            return@launch
+          }
+
+          if (context != null && effDedup.isNotBlank() && PushNotificationManager.hasDedupKeyProcessed(context, effDedup)) {
+            Log.d(TAG, "Realtime: Notification already handled ($effDedup)")
+            return@launch
+          }
+
+          val inserted = insertNotification(
+            title = notification.title,
+            message = notification.message,
+            type = notification.type,
+            imageUrl = notification.imageUrl,
+            actionLink = notification.actionLink,
+            deliveryStatus = "DELIVERED",
+            remoteId = notification.id,
+            dedupKey = effDedup
+          )
+
+          if (inserted && context != null) {
+            val banner = if (notification.imageUrl.isNotBlank()) {
+              PushNotificationManager.fetchRemoteImageBitmap(notification.imageUrl)
+            } else {
+              null
+            }
+            PushNotificationManager.showRemoteNotification(
+              context = context,
+              title = notification.title,
+              message = notification.message,
+              type = notification.type,
+              remoteId = notification.id,
+              dedupKey = effDedup,
+              actionLink = notification.actionLink,
+              productId = notification.productId,
+              productSupabaseId = notification.productSupabaseId,
+              orderNumber = notification.orderNumber,
+              bannerBitmap = banner,
+              force = false
+            )
+          }
+        }
+      }
+
+      override fun onReviewChanged() {
+        CoroutineScope(Dispatchers.IO).launch {
+          syncReviewsFromSupabase()
+        }
+      }
+
+      override fun onCustomerProfileChanged() {
+        CoroutineScope(Dispatchers.IO).launch {
+          syncCustomerProfilesFromSupabase()
+        }
+      }
+
       override fun onConnectionChanged(isConnected: Boolean) {
-        Log.d("ArshadRepository", "Realtime WebSocket state: isConnected=$isConnected")
+        Log.d(TAG, "Realtime WebSocket state: isConnected=$isConnected")
       }
     })
+
+    if (isFirebaseCloudActive()) {
+      startPublicFirestoreListeners()
+    }
+  }
+
+  private fun isCloudConfigured(): Boolean =
+    supabaseConfig?.isConfigured() == true && supabaseClient != null
+
+  private fun isFirebaseCloudActive(): Boolean =
+    firebaseDataSource?.isAvailable() == true
+
+  fun startPublicFirestoreListeners() {
+    val ds = firebaseDataSource ?: return
+    if (!ds.isAvailable()) return
+    if (publicFirestoreSyncJob?.isActive == true) return
+    publicFirestoreSyncJob = firestoreScope.launch {
+      launch {
+        ds.observeFlashSales().collect { remoteSales ->
+          val existingByRemote = flashSaleDao.getAllFlashSalesSync()
+            .filter { it.remoteId.isNotBlank() }
+            .associateBy { it.remoteId }
+          val entities = remoteSales.map { remote ->
+            val resolvedItems = remote.items.map { item ->
+              val resolvedProduct = if (item.productSupabaseId.isNotBlank()) {
+                productDao.getProductBySupabaseId(item.productSupabaseId)
+              } else {
+                productDao.getProductById(item.productId)
+              }
+              if (resolvedProduct != null) {
+                item.copy(
+                  productId = resolvedProduct.id,
+                  productSupabaseId = resolvedProduct.supabaseId.ifBlank { item.productSupabaseId }
+                )
+              } else item
+            }
+            toFlashSaleEntity(
+              remote.copy(
+                id = existingByRemote[remote.remoteId]?.id ?: 0L,
+                items = resolvedItems
+              )
+            )
+          }
+          flashSaleDao.reconcileRemoteFlashSales(entities)
+          flashSaleEvaluationMs.value = System.currentTimeMillis()
+        }
+      }
+
+      launch {
+        ds.observeBanners().collect { remoteBanners ->
+          val existingAll = bannerDao.getAllBannersSync()
+          val existingByRemoteId = existingAll.filter { it.remoteId.isNotBlank() }.associateBy { it.remoteId }
+          val usedIds = HashSet<Long>(remoteBanners.size * 2 + 1)
+          val entities = remoteBanners.map { remote ->
+            val rId = remote.remoteId.ifBlank { remote.id.toString() }
+            val preferred = existingByRemoteId[rId]?.id
+              ?: remote.id.takeIf { it > 0L }
+              ?: SupabaseClient.stableNumericId(rId)
+            var candidate = if (preferred > 0L) preferred else 1L
+            while (!usedIds.add(candidate)) {
+              candidate = if (candidate == Long.MAX_VALUE) 1L else candidate + 1L
+            }
+            toBannerEntity(remote.copy(id = candidate, remoteId = rId))
+          }
+          bannerDao.reconcileRemoteBanners(entities)
+        }
+      }
+
+      launch {
+        ds.observeAppSettings().collect { remote ->
+          if (remote != null) {
+            settingsDao.saveSettings(toAppSettingsEntity(remote))
+          }
+        }
+      }
+    }
+  }
+
+  private fun startUserScopedFirestoreListeners(userId: String, isAdmin: Boolean) {
+    val ds = firebaseDataSource ?: return
+    if (!ds.isAvailable()) return
+    userScopedFirestoreSyncJob?.cancel()
+    userScopedFirestoreSyncJob = firestoreScope.launch {
+      if (isAdmin) {
+        launch {
+          ds.observeCouponsAdmin(true).collect { remoteCoupons ->
+            val entities = remoteCoupons.map { c ->
+              CouponEntity(
+                code = c.code.trim().uppercase(Locale.ROOT),
+                discountType = c.discountType.name,
+                discountValue = c.discountValue,
+                minOrderAmount = c.minOrderAmount,
+                maxDiscount = c.maxDiscount,
+                expiryDate = c.expiryDate,
+                usageLimit = c.usageLimit,
+                isActive = c.isActive
+              )
+            }
+            couponDao.reconcileRemoteCoupons(entities)
+          }
+        }
+      }
+
+      if (isAdmin || userId.isNotBlank()) {
+        launch {
+          ds.observeReturnRequests(userId = userId, isAdmin = isAdmin).collect { remoteList ->
+            val entities = remoteList.map { remote ->
+              ReturnExchangeEntity(
+                id = 0L,
+                remoteId = remote.remoteId,
+                orderNumber = remote.orderNumber,
+                customerName = remote.customerName,
+                customerPhone = remote.customerPhone,
+                customerEmail = remote.customerEmail,
+                requestType = remote.requestType,
+                reason = remote.reason,
+                details = remote.details,
+                status = remote.status,
+                adminNotes = remote.adminNotes,
+                createdAt = remote.createdAt
+              )
+            }
+            returnExchangeDao.reconcileRemoteRequests(entities)
+          }
+        }
+
+        launch {
+          ds.observeAccountDeletionRequests(userId = userId, isAdmin = isAdmin).collect { remoteList ->
+            val entities = remoteList.map { remote ->
+              AccountDeletionEntity(
+                id = 0L,
+                remoteId = remote.remoteId,
+                userId = remote.userId,
+                userEmail = remote.userEmail,
+                username = remote.username,
+                reason = remote.reason,
+                status = remote.status,
+                adminNotes = remote.adminNotes,
+                createdAt = remote.createdAt,
+                reviewedAt = remote.reviewedAt
+              )
+            }
+            accountDeletionDao.reconcileRemoteRequests(entities)
+          }
+        }
+      }
+    }
+  }
+
+  suspend fun syncFirebaseAuthSession(user: User?, forceRefresh: Boolean = false) {
+    startPublicFirestoreListeners()
+    if (user == null) {
+      detachUserScopedFirestoreObservers()
+      firebaseAuthBridge?.signOutSafely()
+      return
+    }
+
+    val bridge = firebaseAuthBridge
+    if (bridge != null) {
+      val authRes = bridge.ensureAuthenticated(forceRefresh = forceRefresh)
+      authRes.onSuccess { session ->
+        startUserScopedFirestoreListeners(userId = session.uid, isAdmin = session.isAdmin)
+      }.onFailure {
+        val effectiveUid = bridge.currentFirebaseUid()?.takeIf { it.isNotBlank() } ?: user.uid
+        val fallbackIsAdmin = user.role.equals("admin", ignoreCase = true)
+        startUserScopedFirestoreListeners(userId = effectiveUid, isAdmin = fallbackIsAdmin)
+      }
+    } else if (isFirebaseCloudActive()) {
+      startUserScopedFirestoreListeners(
+        userId = user.uid,
+        isAdmin = user.role.equals("admin", ignoreCase = true)
+      )
+    }
+  }
+
+  suspend fun refreshFirebaseSessionFromGoogle(): FirebaseAuthBridgeState {
+    val bridge = firebaseAuthBridge ?: return FirebaseAuthBridgeState.SignedOut
+    val state = bridge.syncFromCurrentFirebaseUser(forceRefreshToken = true)
+    if (state is FirebaseAuthBridgeState.Authenticated) {
+      startPublicFirestoreListeners()
+      startUserScopedFirestoreListeners(userId = state.uid, isAdmin = state.isAdmin)
+    }
+    return state
+  }
+
+  suspend fun signOutFirebaseOnly() {
+    detachUserScopedFirestoreObservers()
+    firebaseAuthBridge?.signOutSafely()
+  }
+
+  fun detachUserScopedFirestoreObservers() {
+    userScopedFirestoreSyncJob?.cancel()
+    userScopedFirestoreSyncJob = null
+  }
+
+  suspend fun testFirebaseConnectivity(): Result<FirestoreSyncSnapshot> {
+    val ds = firebaseDataSource
+      ?: return Result.failure(IllegalStateException("Firebase Firestore is not available on this device."))
+    return ds.testLiveConnectivity()
+  }
+
+  private fun toAppSettingsEntity(settings: AppSettings): AppSettingsEntity =
+    AppSettingsEntity(
+      id = 1,
+      whatsappNumber = settings.whatsappNumber,
+      supportEmail = settings.supportEmail,
+      currencySymbol = settings.currencySymbol,
+      defaultDeliveryFee = settings.defaultDeliveryFee,
+      freeDeliveryThreshold = settings.freeDeliveryThreshold,
+      isFreeDeliveryEnabled = settings.isFreeDeliveryEnabled,
+      freeDeliveryProgressMessage = settings.freeDeliveryProgressMessage,
+      freeDeliveryUnlockedMessage = settings.freeDeliveryUnlockedMessage,
+      isMaintenanceMode = settings.isMaintenanceMode,
+      aboutText = settings.aboutText,
+      tagline = settings.tagline,
+      ownerName = settings.ownerName,
+      storeLocation = settings.storeLocation,
+      websiteUrl = settings.websiteUrl,
+      isCodEnabled = settings.isCodEnabled,
+      isBankTransferEnabled = settings.isBankTransferEnabled,
+      isJazzCashEnabled = settings.isJazzCashEnabled,
+      isEasyPaisaEnabled = settings.isEasyPaisaEnabled,
+      bankName = settings.bankName,
+      bankAccountTitle = settings.bankAccountTitle,
+      bankAccountNumber = settings.bankAccountNumber,
+      bankIban = settings.bankIban,
+      jazzCashNumber = settings.jazzCashNumber,
+      jazzCashAccountTitle = settings.jazzCashAccountTitle,
+      easyPaisaNumber = settings.easyPaisaNumber,
+      easyPaisaAccountTitle = settings.easyPaisaAccountTitle,
+      paymentInstructions = settings.paymentInstructions,
+      updatedAt = if (settings.updatedAt > 0L) settings.updatedAt else System.currentTimeMillis()
+    )
+
+  private suspend fun allocateLocalProductId(supabaseId: String, preferredId: Long = 0L): Long {
+    if (supabaseId.isNotBlank()) {
+      productDao.getProductBySupabaseId(supabaseId)?.let { return it.id }
+    }
+    var candidate = if (preferredId > 0L) preferredId else SupabaseClient.stableNumericId(supabaseId)
+    if (candidate <= 0L) candidate = 1L
+    while (true) {
+      val clash = productDao.getProductById(candidate)
+      if (clash == null || (supabaseId.isNotBlank() && clash.supabaseId == supabaseId)) {
+        return candidate
+      }
+      candidate = if (candidate == Long.MAX_VALUE) 1L else candidate + 1L
+    }
+  }
+
+  private suspend fun allocateLocalBannerId(remoteId: String, preferredId: Long = 0L): Long {
+    if (remoteId.isNotBlank()) {
+      bannerDao.getBannerByRemoteId(remoteId)?.let { return it.id }
+    }
+    var candidate = if (preferredId > 0L) preferredId else SupabaseClient.stableNumericId(remoteId)
+    if (candidate <= 0L) candidate = 1L
+    while (true) {
+      val clash = bannerDao.getBannerById(candidate)
+      if (clash == null || (remoteId.isNotBlank() && clash.remoteId == remoteId)) {
+        return candidate
+      }
+      candidate = if (candidate == Long.MAX_VALUE) 1L else candidate + 1L
+    }
   }
 
   // Mapper helpers
@@ -248,62 +640,197 @@ class ArshadRepository(
     )
   }
 
-  // Products
+  // Flash Sales
+  private fun toFlashSale(entity: FlashSaleEntity): FlashSale {
+    return FlashSale(
+      id = entity.id,
+      remoteId = entity.remoteId,
+      title = entity.title,
+      startTimeMs = entity.startTimeMs,
+      endTimeMs = entity.endTimeMs,
+      isManuallyActive = entity.isManuallyActive,
+      items = FlashSaleCalculator.jsonToItems(entity.itemsJson),
+      createdAt = entity.createdAt,
+      updatedAt = entity.updatedAt
+    )
+  }
+
+  private fun toFlashSaleEntity(sale: FlashSale): FlashSaleEntity {
+    return FlashSaleEntity(
+      id = sale.id,
+      remoteId = sale.remoteId,
+      title = sale.title,
+      startTimeMs = sale.startTimeMs,
+      endTimeMs = sale.endTimeMs,
+      isManuallyActive = sale.isManuallyActive,
+      itemsJson = FlashSaleCalculator.itemsToJson(sale.items),
+      createdAt = sale.createdAt,
+      updatedAt = sale.updatedAt
+    )
+  }
+
+  val allFlashSales: Flow<List<FlashSale>> =
+    flashSaleDao.getAllFlashSales().map { list -> list.map { toFlashSale(it) } }
+
+  fun refreshActiveFlashSaleWindow(nowMs: Long = System.currentTimeMillis()) {
+    flashSaleEvaluationMs.value = nowMs
+  }
+
+  // Products (automatically enriched with live Flash Sale pricing when a campaign is active)
   val allActiveProducts: Flow<List<Product>> =
-    productDao.getAllActiveProducts().map { list -> list.map { toProduct(it) } }
+    combine(
+      productDao.getAllActiveProducts().map { list -> list.map { toProduct(it) } },
+      allFlashSales,
+      flashSaleEvaluationMs
+    ) { products, sales, evalMs ->
+      FlashSaleCalculator.applyActiveFlashSalesToProducts(products, sales, evalMs)
+    }
 
   val allProductsAdmin: Flow<List<Product>> =
     productDao.getAllProductsAdmin().map { list -> list.map { toProduct(it) } }
 
   val featuredProducts: Flow<List<Product>> =
-    productDao.getFeaturedProducts().map { list -> list.map { toProduct(it) } }
+    combine(
+      productDao.getFeaturedProducts().map { list -> list.map { toProduct(it) } },
+      allFlashSales,
+      flashSaleEvaluationMs
+    ) { products, sales, evalMs ->
+      FlashSaleCalculator.applyActiveFlashSalesToProducts(products, sales, evalMs)
+    }
 
   val bestSellers: Flow<List<Product>> =
-    productDao.getBestSellers().map { list -> list.map { toProduct(it) } }
+    combine(
+      productDao.getBestSellers().map { list -> list.map { toProduct(it) } },
+      allFlashSales,
+      flashSaleEvaluationMs
+    ) { products, sales, evalMs ->
+      FlashSaleCalculator.applyActiveFlashSalesToProducts(products, sales, evalMs)
+    }
 
   val newArrivals: Flow<List<Product>> =
-    productDao.getNewArrivals().map { list -> list.map { toProduct(it) } }
+    combine(
+      productDao.getNewArrivals().map { list -> list.map { toProduct(it) } },
+      allFlashSales,
+      flashSaleEvaluationMs
+    ) { products, sales, evalMs ->
+      FlashSaleCalculator.applyActiveFlashSalesToProducts(products, sales, evalMs)
+    }
+
+  val homepageFlashSaleState: Flow<HomepageFlashSaleState> =
+    combine(
+      productDao.getAllActiveProducts().map { list -> list.map { toProduct(it) } },
+      allFlashSales,
+      flashSaleEvaluationMs
+    ) { products, sales, evalMs ->
+      FlashSaleCalculator.resolveHomepageFlashSaleState(products, sales, evalMs)
+    }
 
   val flashSaleProducts: Flow<List<Product>> =
-    productDao.getFlashSaleProducts().map { list -> list.map { toProduct(it) } }
+    homepageFlashSaleState.map { it.products }
 
   val lowStockProducts: Flow<List<Product>> =
     productDao.getLowStockProducts().map { list -> list.map { toProduct(it) } }
 
   fun getProductsByCategory(categoryId: String): Flow<List<Product>> =
-    productDao.getProductsByCategory(categoryId).map { list -> list.map { toProduct(it) } }
+    combine(
+      productDao.getProductsByCategory(categoryId).map { list -> list.map { toProduct(it) } },
+      allFlashSales,
+      flashSaleEvaluationMs
+    ) { products, sales, evalMs ->
+      FlashSaleCalculator.applyActiveFlashSalesToProducts(products, sales, evalMs)
+    }
 
-  suspend fun getProductById(id: Long): Product? =
-    productDao.getProductById(id)?.let { toProduct(it) }
+  suspend fun getProductById(id: Long): Product? {
+    val base = productDao.getProductById(id)?.let { toProduct(it) } ?: return null
+    val activeSales = flashSaleDao.getAllFlashSalesSync().map { toFlashSale(it) }
+    return FlashSaleCalculator.applyActiveFlashSalesToProducts(listOf(base), activeSales, System.currentTimeMillis()).first()
+  }
 
-  suspend fun getProductBySupabaseId(supabaseId: String): Product? =
-    productDao.getProductBySupabaseId(supabaseId)?.let { toProduct(it) }
+  suspend fun getProductBySupabaseId(supabaseId: String): Product? {
+    val base = productDao.getProductBySupabaseId(supabaseId)?.let { toProduct(it) } ?: return null
+    val activeSales = flashSaleDao.getAllFlashSalesSync().map { toFlashSale(it) }
+    return FlashSaleCalculator.applyActiveFlashSalesToProducts(listOf(base), activeSales, System.currentTimeMillis()).first()
+  }
 
   fun getProductByIdFlow(id: Long): Flow<Product?> =
-    productDao.getProductByIdFlow(id).map { it?.let { entity -> toProduct(entity) } }
+    combine(
+      productDao.getProductByIdFlow(id).map { it?.let { entity -> toProduct(entity) } },
+      allFlashSales,
+      flashSaleEvaluationMs
+    ) { product, sales, evalMs ->
+      product?.let { FlashSaleCalculator.applyActiveFlashSalesToProducts(listOf(it), sales, evalMs).first() }
+    }
 
   fun searchProducts(query: String): Flow<List<Product>> =
-    productDao.searchProducts(query).map { list -> list.map { toProduct(it) } }
+    combine(
+      productDao.searchProducts(query).map { list -> list.map { toProduct(it) } },
+      allFlashSales,
+      flashSaleEvaluationMs
+    ) { products, sales, evalMs ->
+      FlashSaleCalculator.applyActiveFlashSalesToProducts(products, sales, evalMs)
+    }
 
   suspend fun saveProduct(product: Product, actingUser: User? = null): Result<Long> {
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
-    val id = productDao.insertProduct(toProductEntity(product))
-    return Result.success(id)
+    val supaId = product.supabaseId.ifBlank { UUID.randomUUID().toString() }
+    val localId = if (product.id > 0L) product.id else allocateLocalProductId(supaId)
+    var prepared = product.copy(id = localId, supabaseId = supaId)
+
+    if (isCloudConfigured()) {
+      val remoteRes = supabaseClient!!.upsertProduct(prepared)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to sync product to central database"))
+      }
+      val synced = remoteRes.getOrNull()
+      if (synced != null) {
+        prepared = synced.copy(id = localId, supabaseId = synced.supabaseId.ifBlank { supaId })
+      }
+    }
+
+    productDao.insertProduct(toProductEntity(prepared))
+    return Result.success(localId)
   }
 
   suspend fun updateProduct(product: Product, actingUser: User? = null): Result<Unit> {
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
-    productDao.updateProduct(toProductEntity(product))
+    val existing = productDao.getProductById(product.id)
+    val supaId = product.supabaseId.ifBlank { existing?.supabaseId.orEmpty() }.ifBlank { product.id.toString() }
+    val localId = if (product.id > 0L) product.id else allocateLocalProductId(supaId)
+    var prepared = product.copy(id = localId, supabaseId = supaId)
+
+    if (isCloudConfigured()) {
+      val remoteRes = supabaseClient!!.upsertProduct(prepared)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to update product in central database"))
+      }
+      val synced = remoteRes.getOrNull()
+      if (synced != null) {
+        prepared = synced.copy(id = localId, supabaseId = synced.supabaseId.ifBlank { supaId })
+      }
+    }
+
+    if (existing != null) {
+      productDao.updateProduct(toProductEntity(prepared))
+    } else {
+      productDao.insertProduct(toProductEntity(prepared))
+    }
     return Result.success(Unit)
   }
 
   suspend fun deleteProduct(id: Long, actingUser: User? = null): Result<Unit> {
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    val existing = productDao.getProductById(id)
+    if (isCloudConfigured()) {
+      val remoteRes = supabaseClient!!.deleteRemoteProduct(existing?.supabaseId.orEmpty(), id)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to delete product from central database"))
+      }
     }
     productDao.deleteProductById(id)
     return Result.success(Unit)
@@ -313,11 +840,18 @@ class ArshadRepository(
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
+    val existing = productDao.getProductById(id)
+    if (isCloudConfigured() && existing != null) {
+      val remoteRes = supabaseClient!!.upsertProduct(toProduct(existing).copy(stock = newStock))
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to update stock in central database"))
+      }
+    }
     productDao.updateStock(id, newStock)
     return Result.success(Unit)
   }
 
-  // --- Supabase Synchronization (Single Source of Truth) ---
+  // --- Supabase Synchronization (Single Central Source of Truth) ---
 
   suspend fun syncAllFromSupabase(force: Boolean = false): Result<Int> {
     val client = supabaseClient
@@ -333,104 +867,180 @@ class ArshadRepository(
         client.clearQuotaRestriction()
       } else {
         if (client.isQuotaRestricted()) {
-          Log.d("ArshadRepository", "Skipping background Supabase sync during quota cooldown; using local catalog.")
+          Log.d(TAG, "Skipping background Supabase sync during quota cooldown; using local catalog.")
           return@withLock Result.success(0)
         }
-        if (nowMs - lastSyncAttemptMs < 15_000L) {
-          Log.d("ArshadRepository", "Skipping duplicate Supabase sync within 15s cooldown window.")
+        if (nowMs - lastSyncAttemptMs < 5_000L) {
+          Log.d(TAG, "Skipping duplicate Supabase sync within 5s cooldown window.")
           return@withLock Result.success(0)
         }
       }
 
       lastSyncAttemptMs = nowMs
-      _syncStatus.value = SupabaseSyncStatus.Syncing("Inspecting schema & syncing products from Supabase...")
+      _syncStatus.value = SupabaseSyncStatus.Syncing("Syncing central catalog, pricing & store data...")
 
+      val syncTrace = FirebaseTelemetryManager.startTrace(context, "supabase_central_sync")
+      var syncOutcomeTag = "unknown"
       try {
-        // 1. Inspect schema first to identify tables and columns
         if (!client.schemaInfo.isSchemaInspected) {
           client.inspectDatabaseSchema()
         }
 
-        // If schema check detected quota restriction, skip remaining REST calls
         if (!force && client.isQuotaRestricted()) {
           _syncStatus.value = SupabaseSyncStatus.Error("Cloud quota reached — using local offline catalog")
+          syncOutcomeTag = "quota_cached"
           return@withLock Result.success(0)
         }
 
-        // 2. Keep product categories synchronized with website
         syncCategoriesFromSupabase()
+        if (isFirebaseCloudActive()) {
+          startPublicFirestoreListeners()
+        }
 
         if (!force && client.isQuotaRestricted()) {
           _syncStatus.value = SupabaseSyncStatus.Error("Cloud quota reached — using local offline catalog")
+          syncOutcomeTag = "quota_cached"
           return@withLock Result.success(0)
         }
 
-        // 3. Fetch all products from the website's Supabase table
-        val fetchResult = client.fetchProducts()
+        var fetchResult = client.fetchProducts()
+        if (fetchResult.isFailure) {
+          val initialEx = fetchResult.exceptionOrNull()
+          val initialMsg = initialEx?.message.orEmpty()
+          if (initialEx is SupabaseTableMissingException ||
+            initialMsg.contains("42501") ||
+            initialMsg.contains("PGRST205")
+          ) {
+            val healAttempt = client.invokeAutoMigrateAndHeal(reason = "sync_recovery", force = true)
+            if (healAttempt.isSuccess) {
+              fetchResult = client.fetchProducts()
+            }
+          }
+        }
         if (fetchResult.isSuccess) {
           val remoteProducts = fetchResult.getOrThrow()
-          Log.d("ArshadRepository", "Supabase sync: received ${remoteProducts.size} products from website database")
+          Log.d(TAG, "Supabase sync: received ${remoteProducts.size} products from central database")
 
-          // Update / Insert all products from Supabase into local Room cache
-          val entities = remoteProducts.map { toProductEntity(it) }
-          if (entities.isNotEmpty()) {
-            productDao.insertAll(entities)
+          val existingAll = productDao.getAllProductsAdminSyncCompat()
+          val existingBySupaId = existingAll.filter { it.supabaseId.isNotBlank() }.associateBy { it.supabaseId }
+          val usedIds = HashSet<Long>(remoteProducts.size * 2 + 1)
+          val entities = remoteProducts.map { remote ->
+            val supaId = remote.supabaseId.ifBlank { remote.id.toString() }
+            val preferred = existingBySupaId[supaId]?.id
+              ?: remote.id.takeIf { it > 0L }
+              ?: SupabaseClient.stableNumericId(supaId)
+            var candidate = if (preferred > 0L) preferred else 1L
+            while (!usedIds.add(candidate)) {
+              candidate = if (candidate == Long.MAX_VALUE) 1L else candidate + 1L
+            }
+            toProductEntity(remote.copy(id = candidate, supabaseId = supaId))
           }
+          productDao.reconcileRemoteProducts(entities)
 
           val now = System.currentTimeMillis()
           _lastSyncTime.value = now
           _syncStatus.value = SupabaseSyncStatus.Success(remoteProducts.size, now)
 
-          // Connect/ensure Realtime updates only when not quota restricted
           if (!client.isQuotaRestricted()) {
+            syncNotificationsFromSupabase()
+            syncOrdersWithSupabase()
+            syncReviewsFromSupabase()
+            syncCustomerProfilesFromSupabase()
             supabaseRealtimeManager?.connect()
           }
 
+          syncOutcomeTag = "success"
           Result.success(remoteProducts.size)
         } else {
           val ex = fetchResult.exceptionOrNull()
           val err = ex?.message ?: "Failed to sync products from Supabase"
           if (ex is SupabaseQuotaExceededException || err.contains("402") || err.contains("exceed_cached_egress_quota")) {
-            Log.w("ArshadRepository", "Supabase quota restricted; continuing with local catalog.")
+            Log.w(TAG, "Supabase quota restricted; continuing with cached catalog.")
             _syncStatus.value = SupabaseSyncStatus.Error("Cloud quota reached — using local offline catalog")
+            syncOutcomeTag = "quota_cached"
             Result.success(0)
           } else {
-            Log.w("ArshadRepository", "Supabase sync notice: $err")
+            Log.w(TAG, "Supabase sync notice: $err")
             _syncStatus.value = SupabaseSyncStatus.Error(err)
+            syncOutcomeTag = "error"
+            FirebaseTelemetryManager.recordNonFatal(context, "supabase_sync", ex ?: Exception(err))
             Result.failure(ex ?: Exception(err))
           }
         }
       } catch (e: Exception) {
-        Log.w("ArshadRepository", "Unexpected sync notice: ${e.message}")
+        Log.w(TAG, "Unexpected sync notice: ${e.message}")
         val msg = e.message ?: "Unknown sync error"
         _syncStatus.value = SupabaseSyncStatus.Error(msg)
+        syncOutcomeTag = "exception"
+        FirebaseTelemetryManager.recordNonFatal(context, "supabase_sync_exception", e)
         Result.failure(e)
+      } finally {
+        FirebaseTelemetryManager.stopTrace(syncTrace, "outcome", syncOutcomeTag)
       }
     }
   }
 
   suspend fun syncCategoriesFromSupabase() {
     val client = supabaseClient ?: return
+    if (supabaseConfig?.isConfigured() != true || client.isQuotaRestricted()) return
     try {
       val catResult = client.fetchCategories()
       if (catResult.isSuccess) {
         val remoteCategories = catResult.getOrThrow()
-        if (remoteCategories.isNotEmpty()) {
-          categoryDao.insertAll(remoteCategories.map { toCategoryEntity(it) })
-          Log.d("ArshadRepository", "Synchronized ${remoteCategories.size} categories with website Supabase")
-        }
+        categoryDao.reconcileRemoteCategories(remoteCategories.map { toCategoryEntity(it) })
+        Log.d(TAG, "Synchronized ${remoteCategories.size} categories with central Supabase")
       }
     } catch (e: Exception) {
-      Log.w("ArshadRepository", "Category sync skipped or encountered error: ${e.message}")
+      Log.w(TAG, "Category sync skipped or encountered error: ${e.message}")
     }
   }
 
   fun connectRealtime() {
     supabaseRealtimeManager?.connect()
+    if (isFirebaseCloudActive()) {
+      startPublicFirestoreListeners()
+    }
   }
 
   fun disconnectRealtime() {
     supabaseRealtimeManager?.disconnect()
+    publicFirestoreSyncJob?.cancel()
+    publicFirestoreSyncJob = null
+    detachUserScopedFirestoreObservers()
+  }
+
+  suspend fun disconnectRealtimeAndJoin() {
+    supabaseRealtimeManager?.disconnect()
+    val pubJob = publicFirestoreSyncJob
+    val userJob = userScopedFirestoreSyncJob
+    publicFirestoreSyncJob = null
+    userScopedFirestoreSyncJob = null
+    pubJob?.cancelAndJoin()
+    userJob?.cancelAndJoin()
+  }
+
+  suspend fun verifyLiveBackendSchema(): Result<LiveBackendVerificationReport> {
+    val client = supabaseClient
+      ?: return Result.failure(IllegalStateException("Supabase client is unavailable."))
+    val realtimeConnected = supabaseRealtimeManager?.connectionState?.value is RealtimeConnectionState.Connected
+    val channelStatuses = supabaseRealtimeManager?.channelStatuses?.value.orEmpty()
+    return client.verifyLiveBackendSchema(
+      realtimeConnected = realtimeConnected,
+      realtimeChannels = channelStatuses
+    )
+  }
+
+  suspend fun runAutomaticSelfHealingSync(): Result<LiveBackendVerificationReport> {
+    val client = supabaseClient
+      ?: return Result.failure(IllegalStateException("Supabase client is unavailable."))
+    client.invokeAutoMigrateAndHeal(reason = "manual_or_scheduled_heal", force = true)
+    syncAllFromSupabase(force = true)
+    return verifyLiveBackendSchema()
+  }
+
+  suspend fun syncRemoteFlashSaleStatuses(): Result<Boolean> {
+    flashSaleEvaluationMs.value = System.currentTimeMillis()
+    return Result.success(true)
   }
 
   // Categories
@@ -444,13 +1054,30 @@ class ArshadRepository(
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
-    categoryDao.insertCategory(toCategoryEntity(category))
+    var prepared = category.copy(
+      id = category.id.trim().ifBlank { category.slug.trim() },
+      slug = category.slug.trim().ifBlank { category.id.trim() }
+    )
+    if (isCloudConfigured()) {
+      val remoteRes = supabaseClient!!.upsertCategory(prepared)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to sync category to central database"))
+      }
+      remoteRes.getOrNull()?.let { prepared = it }
+    }
+    categoryDao.insertCategory(toCategoryEntity(prepared))
     return Result.success(Unit)
   }
 
   suspend fun deleteCategory(id: String, actingUser: User? = null): Result<Unit> {
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    if (isCloudConfigured()) {
+      val remoteRes = supabaseClient!!.deleteRemoteCategory(id)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to delete category from central database"))
+      }
     }
     categoryDao.deleteCategoryById(id)
     return Result.success(Unit)
@@ -581,43 +1208,126 @@ class ArshadRepository(
     }
 
   suspend fun validateCoupon(code: String, subtotal: Double): Pair<Boolean, Double> {
-    val coupon = couponDao.getCoupon(code.trim().uppercase()) ?: return Pair(false, 0.0)
+    val cleanCode = code.trim().uppercase(Locale.ROOT)
+    if (cleanCode.isBlank()) return Pair(false, 0.0)
+    val coupon = if (isFirebaseCloudActive()) {
+      val remoteRes = firebaseDataSource!!.fetchActiveCouponByCode(cleanCode)
+      if (remoteRes.isSuccess) {
+        val remote = remoteRes.getOrNull()
+        if (remote != null) {
+          val entity = CouponEntity(
+            code = remote.code.trim().uppercase(Locale.ROOT),
+            discountType = remote.discountType.name,
+            discountValue = remote.discountValue,
+            minOrderAmount = remote.minOrderAmount,
+            maxDiscount = remote.maxDiscount,
+            expiryDate = remote.expiryDate,
+            usageLimit = remote.usageLimit,
+            isActive = remote.isActive
+          )
+          couponDao.insertCoupon(entity)
+          entity
+        } else {
+          couponDao.deleteCoupon(cleanCode)
+          null
+        }
+      } else {
+        couponDao.getCoupon(cleanCode)?.takeIf {
+          remoteRes.exceptionOrNull()?.message?.contains("unavailable", ignoreCase = true) == true
+        }
+      }
+    } else {
+      couponDao.getCoupon(cleanCode)
+    } ?: return Pair(false, 0.0)
+
     if (!coupon.isActive) return Pair(false, 0.0)
+    if (coupon.usageLimit <= 0) return Pair(false, 0.0)
+    if (isCouponExpired(coupon.expiryDate)) return Pair(false, 0.0)
     if (subtotal < coupon.minOrderAmount) return Pair(false, 0.0)
 
     val discount = if (coupon.discountType == "FIXED") {
-      coupon.discountValue
+      minOf(subtotal, coupon.discountValue)
     } else {
       val calculated = subtotal * (coupon.discountValue / 100.0)
-      if (coupon.maxDiscount > 0) minOf(calculated, coupon.maxDiscount) else calculated
+      val capped = if (coupon.maxDiscount > 0) minOf(calculated, coupon.maxDiscount) else calculated
+      minOf(subtotal, capped)
     }
     return Pair(true, discount)
+  }
+
+  private fun isCouponExpired(expiryDate: String): Boolean {
+    val clean = expiryDate.trim()
+    if (clean.isBlank()) return false
+    val patterns = listOf("dd MMM yyyy", "yyyy-MM-dd", "dd/MM/yyyy", "MM/dd/yyyy")
+    for (pattern in patterns) {
+      try {
+        val sdf = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+        val parsed = sdf.parse(clean) ?: continue
+        val endOfDay = parsed.time + (24L * 60L * 60L * 1000L) - 1L
+        return System.currentTimeMillis() > endOfDay
+      } catch (_: Exception) {}
+    }
+    return false
   }
 
   suspend fun saveCoupon(coupon: Coupon, actingUser: User? = null): Result<Unit> {
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
+    val prepared = coupon.copy(code = coupon.code.uppercase(Locale.ROOT).trim())
+    if (isFirebaseCloudActive()) {
+      val remoteRes = firebaseDataSource!!.upsertCoupon(prepared)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to sync coupon to Firebase Firestore"))
+      }
+    }
     couponDao.insertCoupon(
       CouponEntity(
-        code = coupon.code.uppercase().trim(),
-        discountType = coupon.discountType.name,
-        discountValue = coupon.discountValue,
-        minOrderAmount = coupon.minOrderAmount,
-        maxDiscount = coupon.maxDiscount,
-        expiryDate = coupon.expiryDate,
-        usageLimit = coupon.usageLimit,
-        isActive = coupon.isActive
+        code = prepared.code,
+        discountType = prepared.discountType.name,
+        discountValue = prepared.discountValue,
+        minOrderAmount = prepared.minOrderAmount,
+        maxDiscount = prepared.maxDiscount,
+        expiryDate = prepared.expiryDate,
+        usageLimit = prepared.usageLimit,
+        isActive = prepared.isActive
       )
     )
     return Result.success(Unit)
+  }
+
+  suspend fun toggleCouponActive(code: String, isActive: Boolean, actingUser: User? = null): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    val cleanCode = code.trim().uppercase(Locale.ROOT)
+    val existing = couponDao.getCoupon(cleanCode)
+      ?: return Result.failure(IllegalArgumentException("Coupon '$cleanCode' not found."))
+    val updated = Coupon(
+      code = existing.code,
+      discountType = if (existing.discountType == "FIXED") DiscountType.FIXED else DiscountType.PERCENTAGE,
+      discountValue = existing.discountValue,
+      minOrderAmount = existing.minOrderAmount,
+      maxDiscount = existing.maxDiscount,
+      expiryDate = existing.expiryDate,
+      usageLimit = existing.usageLimit,
+      isActive = isActive
+    )
+    return saveCoupon(updated, actingUser)
   }
 
   suspend fun deleteCoupon(code: String, actingUser: User? = null): Result<Unit> {
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
-    couponDao.deleteCoupon(code)
+    val cleanCode = code.trim().uppercase(Locale.ROOT)
+    if (isFirebaseCloudActive()) {
+      val remoteRes = firebaseDataSource!!.deleteCoupon(cleanCode)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to delete coupon from Firebase Firestore"))
+      }
+    }
+    couponDao.deleteCoupon(cleanCode)
     return Result.success(Unit)
   }
 
@@ -752,6 +1462,7 @@ class ArshadRepository(
       orderStatus = statusEnum,
       trackingNumber = entity.trackingNumber,
       courier = entity.courier,
+      trackingUrl = entity.trackingUrl,
       notes = entity.notes,
       currentLocation = entity.currentLocation,
       nextDestination = entity.nextDestination,
@@ -842,6 +1553,62 @@ class ArshadRepository(
     return Result.success(Unit)
   }
 
+  suspend fun updateOrderCourierDetails(
+    orderId: Long,
+    courier: String,
+    trackingNumber: String,
+    trackingUrl: String,
+    orderStatus: OrderStatus? = null,
+    actingUser: User? = null
+  ): Result<CustomerOrder> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    val cleanCourier = courier.trim()
+    val cleanTrackingNumber = trackingNumber.trim()
+    val normalizedUrl = com.example.util.CourierTrackingUtils.normalizeTrackingUrl(trackingUrl)
+
+    if (orderStatus != null) {
+      orderDao.updateCourierDetailsAndStatus(
+        id = orderId,
+        status = orderStatus.name,
+        courier = cleanCourier,
+        trackingNumber = cleanTrackingNumber,
+        trackingUrl = normalizedUrl
+      )
+    } else {
+      orderDao.updateCourierDetails(
+        id = orderId,
+        courier = cleanCourier,
+        trackingNumber = cleanTrackingNumber,
+        trackingUrl = normalizedUrl
+      )
+    }
+
+    val updatedEntity = orderDao.getOrderById(orderId)
+      ?: return Result.failure(IllegalStateException("Order not found"))
+    val updatedOrder = toCustomerOrder(updatedEntity)
+
+    try {
+      supabaseClient?.updateOrder(updatedOrder)
+    } catch (e: Exception) {
+      Log.w(TAG, "Notice syncing courier details to Supabase: ${e.message}")
+    }
+
+    val courierLabel = cleanCourier.ifBlank { "Courier" }
+    val trackingLabel = if (cleanTrackingNumber.isNotBlank()) "Tracking ID: $cleanTrackingNumber" else "Courier assigned"
+    notificationDao.insertNotification(
+      NotificationEntity(
+        title = "Order #${updatedOrder.orderNumber} Courier Updated",
+        message = "$courierLabel • $trackingLabel",
+        type = "ORDER",
+        actionLink = normalizedUrl,
+        deliveryStatus = "DELIVERED"
+      )
+    )
+    return Result.success(updatedOrder)
+  }
+
   suspend fun updateOrderShipmentDetails(
     orderId: Long,
     status: OrderStatus,
@@ -870,15 +1637,6 @@ class ArshadRepository(
       shipmentNotes = shipmentNotes.trim(),
       estimatedDeliveryDate = estimatedDeliveryDate.trim(),
       shipmentHistoryJson = historyJson
-    )
-
-    val locText = if (currentLocation.isNotBlank()) "at $currentLocation" else ""
-    notificationDao.insertNotification(
-      NotificationEntity(
-        title = "Shipment Tracking Update",
-        message = "Order #$orderId is now ${status.displayName} $locText. Tracking #$trackingNumber via $courier.",
-        type = "ORDER"
-      )
     )
     return Result.success(Unit)
   }
@@ -949,6 +1707,7 @@ class ArshadRepository(
       orderStatus = updatedOrder.orderStatus.name,
       trackingNumber = updatedOrder.trackingNumber,
       courier = updatedOrder.courier,
+      trackingUrl = updatedOrder.trackingUrl,
       notes = notesWithLog,
       currentLocation = updatedOrder.currentLocation,
       nextDestination = updatedOrder.nextDestination,
@@ -1036,15 +1795,21 @@ class ArshadRepository(
     paymentMethod: String = "Cash on Delivery",
     deliveryFeeConfig: Double = 200.0,
     freeDeliveryThreshold: Double = 3000.0,
-    userId: String = "guest_user"
+    userId: String = "guest_user",
+    spinCouponCode: String = "",
+    spinCouponKind: String = "",
+    spinCouponDiscount: Double = 0.0
   ): Result<CustomerOrder> {
     if (itemsToPurchase.isEmpty()) {
       return Result.failure(IllegalStateException("Cart is empty"))
     }
 
-    // 1. Recalculate Subtotal from authoritative Database state & check stock
+    // 1. Recalculate Subtotal from authoritative Database + active Flash Sale state & check stock
     var validatedSubtotal = 0.0
     val verifiedOrderItems = mutableListOf<OrderItem>()
+    val nowMs = System.currentTimeMillis()
+    val activeSalesNow = flashSaleDao.getAllFlashSalesSync().map { toFlashSale(it) }
+    val (flashById, flashBySupaId) = FlashSaleCalculator.resolveActiveItemLookup(activeSalesNow, nowMs)
 
     for (item in itemsToPurchase) {
       val dbProduct = productDao.getProductById(item.product.id)
@@ -1054,7 +1819,18 @@ class ArshadRepository(
         return Result.failure(IllegalStateException("Insufficient stock for ${dbProduct.name}. Only ${dbProduct.stock} left in stock."))
       }
 
-      val authoritativePrice = dbProduct.salePrice ?: dbProduct.price
+      val baseDomain = toProduct(dbProduct)
+      val matchingFlash = FlashSaleCalculator.findMatchingItem(baseDomain, flashById, flashBySupaId)
+      val authoritativePrice = if (
+        matchingFlash != null &&
+        dbProduct.price > 0.0 &&
+        matchingFlash.salePrice > 0.0 &&
+        matchingFlash.salePrice < dbProduct.price
+      ) {
+        matchingFlash.salePrice
+      } else {
+        dbProduct.salePrice ?: dbProduct.price
+      }
       val itemTotal = authoritativePrice * item.quantity
       validatedSubtotal += itemTotal
 
@@ -1074,23 +1850,45 @@ class ArshadRepository(
       )
     }
 
-    // 2. Validate Coupon securely
+    // 2. Compute Delivery Charge & Validate Single Applied Coupon (Standard OR Spin & Win)
+    val storedSettings = settingsDao.getSettingsSync()
+    val effectiveBaseDelivery = DeliveryCalculator.computeBaseDeliveryFee(
+      subtotal = validatedSubtotal,
+      settings = AppSettings(
+        defaultDeliveryFee = deliveryFeeConfig,
+        freeDeliveryThreshold = freeDeliveryThreshold,
+        isFreeDeliveryEnabled = storedSettings?.isFreeDeliveryEnabled ?: true
+      )
+    )
     var validatedDiscount = 0.0
-    if (couponCode.isNotBlank()) {
-      val (valid, discountAmount) = validateCoupon(couponCode, validatedSubtotal)
-      if (valid) {
-        validatedDiscount = discountAmount
+    var effectiveDeliveryFee = effectiveBaseDelivery
+    val finalAppliedCouponCode: String
+
+    if (spinCouponCode.isNotBlank()) {
+      finalAppliedCouponCode = spinCouponCode.trim()
+      if (spinCouponKind.equals("free_delivery", ignoreCase = true)) {
+        effectiveDeliveryFee = 0.0
+        validatedDiscount = 0.0
+      } else {
+        validatedDiscount = minOf(validatedSubtotal, maxOf(0.0, spinCouponDiscount))
+      }
+    } else {
+      finalAppliedCouponCode = couponCode
+      if (couponCode.isNotBlank()) {
+        val (valid, discountAmount) = validateCoupon(couponCode, validatedSubtotal)
+        if (valid) {
+          validatedDiscount = discountAmount
+        }
       }
     }
 
-    // 3. Compute Delivery Charge based on Free Delivery Threshold
-    val effectiveDeliveryFee = if (validatedSubtotal >= freeDeliveryThreshold) 0.0 else deliveryFeeConfig
+    // 3. Compute Final Total
     val finalTotal = maxOf(0.0, validatedSubtotal - validatedDiscount + effectiveDeliveryFee)
 
-    // 4. Generate Unique Order Number
-    val timestampSuffix = (System.currentTimeMillis() % 100000).toString().padStart(5, '0')
-    val orderNumber = "AC-ORD-$timestampSuffix"
-    val trackingNumber = "TCS-${(1000000..9999999).random()}"
+    // 4. Generate Collision-Safe Order Number (Courier details added manually by Admin on dispatch)
+    val dayStamp = SimpleDateFormat("yyMMdd", Locale.US).format(Date())
+    val uniqueToken = UUID.randomUUID().toString().replace("-", "").uppercase(Locale.ROOT).take(6)
+    val orderNumber = "AC-$dayStamp-$uniqueToken"
 
     val orderEntity = OrderEntity(
       orderNumber = orderNumber,
@@ -1108,30 +1906,42 @@ class ArshadRepository(
       discount = validatedDiscount,
       deliveryFee = effectiveDeliveryFee,
       total = finalTotal,
-      couponCode = couponCode,
+      couponCode = finalAppliedCouponCode,
       paymentMethod = paymentMethod,
       paymentStatus = if (paymentMethod.contains("Cash on Delivery", ignoreCase = true) || paymentMethod.contains("COD", ignoreCase = true)) "Pending" else "Pending Verification",
       orderStatus = OrderStatus.PENDING.name,
-      trackingNumber = trackingNumber,
-      courier = "TCS Express",
+      trackingNumber = "",
+      courier = "",
+      trackingUrl = "",
       notes = deliveryInstructions,
-      currentLocation = "Mithi Central Fulfillment Hub, Tharparkar",
-      nextDestination = "$city Gateway Station",
-      locationDetails = "$area, $city",
-      shipmentNotes = "Order placed via $paymentMethod. Queued for packaging at Mithi Store.",
-      estimatedDeliveryDate = "2-4 Business Days",
-      shipmentHistoryJson = """[{"id":"chk_${System.currentTimeMillis()}","orderId":0,"status":"PENDING","location":"Mithi Central Fulfillment Hub, Tharparkar","district":"Tharparkar","taluka":"Mithi","village":"","nextDestination":"$city Gateway Station","date":"Today","time":"Just now","notes":"Order placed via $paymentMethod. Verified and queued for dispatch.","timestamp":${System.currentTimeMillis()}}]""",
+      currentLocation = "",
+      nextDestination = "",
+      locationDetails = "",
+      shipmentNotes = "",
+      estimatedDeliveryDate = "",
+      shipmentHistoryJson = "[]",
       orderSource = "Android App"
     )
 
     val orderId = orderDao.insertOrder(orderEntity)
 
-    // 5. Deduct inventory safely
+    // 5. Deduct inventory safely (local + queue remote stock sync)
+    val deductedProducts = mutableListOf<Triple<String, Long, Int>>()
     for (item in itemsToPurchase) {
       val dbProduct = productDao.getProductById(item.product.id)
       if (dbProduct != null) {
         val remainingStock = maxOf(0, dbProduct.stock - item.quantity)
         productDao.updateStock(dbProduct.id, remainingStock)
+        deductedProducts.add(Triple(dbProduct.supabaseId, dbProduct.id, remainingStock))
+      }
+    }
+
+    // 5b. Decrement usage limit on redeemed standard coupon if applicable
+    if (spinCouponCode.isBlank() && couponCode.isNotBlank() && validatedDiscount > 0.0) {
+      val appliedCpn = couponDao.getCoupon(couponCode.trim().uppercase(Locale.ROOT))
+      if (appliedCpn != null && appliedCpn.usageLimit > 0) {
+        val nextLimit = maxOf(0, appliedCpn.usageLimit - 1)
+        couponDao.insertCoupon(appliedCpn.copy(usageLimit = nextLimit))
       }
     }
 
@@ -1150,25 +1960,63 @@ class ArshadRepository(
     val placedOrder = orderEntity.copy(id = orderId)
     val customerOrder = toCustomerOrder(placedOrder)
 
-    // 8. Supabase Backend Sync & Resend Email via Edge Function
-    CoroutineScope(Dispatchers.IO).launch {
-      // 1. Save order in Supabase
-      supabaseClient?.let { client ->
-        val saveRes = client.saveOrder(customerOrder)
-        saveRes.onSuccess {
-          Log.d("ArshadRepository", "Order #${customerOrder.orderNumber} successfully saved to Supabase")
-        }.onFailure {
-          Log.w("ArshadRepository", "Supabase order persistence note: ${it.message}")
-        }
-      }
+    // 8. Supabase Backend Sync, Remote Stock Deduction, Customer Summary & Resend Email
+    val customerSummaryForSync = CustomerProfileSummary(
+      userUid = userId,
+      username = customerName.trim(),
+      email = email.trim().lowercase(Locale.ROOT),
+      phone = phone.trim(),
+      city = city.trim(),
+      area = area.trim(),
+      address = address.trim(),
+      ordersCount = 1,
+      totalSpent = finalTotal,
+      lastOrderAt = System.currentTimeMillis()
+    )
 
-      // 2 & 3. Send Customer confirmation email & Admin notification email via Supabase Edge Function
-      supabaseEmailService?.let { emailService ->
-        val emailRes = emailService.sendOrderEmails(customerOrder)
-        Log.d(
-          "ArshadRepository",
-          "Order #${customerOrder.orderNumber} emails: customerSent=${emailRes.customerEmailSent}, adminSent=${emailRes.adminEmailSent}"
-        )
+    if (spinCouponCode.isNotBlank() && supabaseClient != null) {
+      // Wait for remote order insertion so redeem_spin_coupon receives the saved remote order ID
+      val saveRes = supabaseClient.saveOrder(customerOrder)
+      saveRes.onSuccess { remoteId ->
+        remoteSavedOrderIds[customerOrder.orderNumber] = remoteId
+        Log.d("ArshadRepository", "Order #${customerOrder.orderNumber} saved to Supabase (id=$remoteId)")
+      }.onFailure {
+        Log.w("ArshadRepository", "Supabase order persistence note: ${it.message}")
+      }
+      CoroutineScope(Dispatchers.IO).launch {
+        deductedProducts.forEach { (supaId, prodId, remStock) ->
+          if (supaId.isNotBlank() || prodId > 0L) {
+            supabaseClient.updateRemoteProductStock(supaId, prodId, remStock)
+          }
+        }
+        upsertCustomerProfileWithAggregatedOrders(customerSummaryForSync)
+        supabaseEmailService?.sendOrderEmails(customerOrder)
+      }
+    } else {
+      CoroutineScope(Dispatchers.IO).launch {
+        supabaseClient?.let { client ->
+          val saveRes = client.saveOrder(customerOrder)
+          saveRes.onSuccess { remoteId ->
+            remoteSavedOrderIds[customerOrder.orderNumber] = remoteId
+            Log.d("ArshadRepository", "Order #${customerOrder.orderNumber} successfully saved to Supabase")
+          }.onFailure {
+            Log.w("ArshadRepository", "Supabase order persistence note: ${it.message}")
+          }
+          deductedProducts.forEach { (supaId, prodId, remStock) ->
+            if (supaId.isNotBlank() || prodId > 0L) {
+              client.updateRemoteProductStock(supaId, prodId, remStock)
+            }
+          }
+          upsertCustomerProfileWithAggregatedOrders(customerSummaryForSync)
+        }
+
+        supabaseEmailService?.let { emailService ->
+          val emailRes = emailService.sendOrderEmails(customerOrder)
+          Log.d(
+            "ArshadRepository",
+            "Order #${customerOrder.orderNumber} emails: customerSent=${emailRes.customerEmailSent}, adminSent=${emailRes.adminEmailSent}"
+          )
+        }
       }
     }
 
@@ -1186,7 +2034,7 @@ class ArshadRepository(
       val result = client.fetchOrders()
       result.fold(
         onSuccess = { remoteOrders ->
-          var addedCount = 0
+          var changedCount = 0
           for (order in remoteOrders) {
             val existing = orderDao.getOrderByNumber(order.orderNumber)
             if (existing == null) {
@@ -1212,6 +2060,7 @@ class ArshadRepository(
                 orderStatus = order.orderStatus.name,
                 trackingNumber = order.trackingNumber,
                 courier = order.courier,
+                trackingUrl = order.trackingUrl,
                 notes = order.notes,
                 currentLocation = order.currentLocation,
                 nextDestination = order.nextDestination,
@@ -1223,11 +2072,32 @@ class ArshadRepository(
                 createdAt = order.createdAt
               )
               orderDao.insertOrder(entity)
-              addedCount++
+              changedCount++
+            } else {
+              val needsUpdate = existing.orderStatus != order.orderStatus.name ||
+                (order.trackingNumber.isNotBlank() && existing.trackingNumber != order.trackingNumber) ||
+                (order.courier.isNotBlank() && existing.courier != order.courier) ||
+                (order.trackingUrl.isNotBlank() && existing.trackingUrl != order.trackingUrl) ||
+                existing.paymentStatus != order.paymentStatus
+              if (needsUpdate) {
+                orderDao.updateOrder(
+                  existing.copy(
+                    orderStatus = order.orderStatus.name,
+                    trackingNumber = order.trackingNumber.ifBlank { existing.trackingNumber },
+                    courier = order.courier.ifBlank { existing.courier },
+                    trackingUrl = order.trackingUrl.ifBlank { existing.trackingUrl },
+                    paymentStatus = order.paymentStatus.ifBlank { existing.paymentStatus },
+                    currentLocation = order.currentLocation.ifBlank { existing.currentLocation },
+                    nextDestination = order.nextDestination.ifBlank { existing.nextDestination },
+                    estimatedDeliveryDate = order.estimatedDeliveryDate.ifBlank { existing.estimatedDeliveryDate },
+                    itemsJson = if (order.items.isNotEmpty()) orderItemsToJson(order.items) else existing.itemsJson
+                  )
+                )
+              }
             }
           }
-          Log.d(TAG, "syncOrdersWithSupabase: Synchronized ${remoteOrders.size} orders, inserted $addedCount new orders.")
-          Result.success(addedCount)
+          Log.d(TAG, "syncOrdersWithSupabase: Synchronized ${remoteOrders.size} orders, inserted $changedCount new orders.")
+          Result.success(changedCount)
         },
         onFailure = {
           Log.w(TAG, "syncOrdersWithSupabase failed: ${it.message}")
@@ -1246,6 +2116,7 @@ class ArshadRepository(
       list.map {
         Review(
           id = it.id,
+          remoteId = it.remoteId,
           productId = it.productId,
           customerName = it.customerName,
           rating = it.rating,
@@ -1262,6 +2133,7 @@ class ArshadRepository(
       list.map {
         Review(
           id = it.id,
+          remoteId = it.remoteId,
           productId = it.productId,
           customerName = it.customerName,
           rating = it.rating,
@@ -1274,70 +2146,157 @@ class ArshadRepository(
     }
 
   suspend fun submitReview(productId: Long, customerName: String, rating: Float, reviewText: String) {
-    reviewDao.insertReview(
-      ReviewEntity(
-        productId = productId,
-        customerName = customerName.ifBlank { "Customer" },
-        rating = rating,
-        reviewText = reviewText,
-        isVerifiedPurchase = true,
-        isApproved = true
-      )
+    val cleanName = customerName.ifBlank { "Customer" }.trim()
+    val cleanText = reviewText.trim()
+    val assignedRemoteId = UUID.randomUUID().toString()
+    val now = System.currentTimeMillis()
+    val entity = ReviewEntity(
+      remoteId = assignedRemoteId,
+      productId = productId,
+      customerName = cleanName,
+      rating = rating,
+      reviewText = cleanText,
+      isVerifiedPurchase = true,
+      createdAt = now,
+      isApproved = true
     )
+    val localId = reviewDao.insertReviewReturningId(entity)
+    val prodSupaId = productDao.getProductById(productId)?.supabaseId.orEmpty()
+    val client = supabaseClient
+    if (client != null && isCloudConfigured()) {
+      CoroutineScope(Dispatchers.IO).launch {
+        val domainReview = Review(
+          id = localId,
+          remoteId = assignedRemoteId,
+          productId = productId,
+          customerName = cleanName,
+          rating = rating,
+          reviewText = cleanText,
+          isVerifiedPurchase = true,
+          createdAt = now,
+          isApproved = true
+        )
+        client.upsertProductReview(domainReview, prodSupaId).onSuccess { savedRemoteId ->
+          if (savedRemoteId.isNotBlank() && savedRemoteId != assignedRemoteId) {
+            reviewDao.updateRemoteId(localId, savedRemoteId)
+          }
+        }
+      }
+    }
+  }
+
+  suspend fun syncReviewsFromSupabase() {
+    val client = supabaseClient ?: return
+    if (!isCloudConfigured() || client.isQuotaRestricted()) return
+    try {
+      client.fetchProductReviews().onSuccess { remoteList ->
+        val existingByRemote = reviewDao.getAllReviewsSync()
+          .filter { it.remoteId.isNotBlank() }
+          .associateBy { it.remoteId }
+        val toSave = remoteList.mapNotNull { remote ->
+          val localId = existingByRemote[remote.remoteId]?.id ?: 0L
+          val resolvedProdId = if (remote.productId > 0L) remote.productId else 0L
+          if (resolvedProdId <= 0L) return@mapNotNull null
+          ReviewEntity(
+            id = localId,
+            remoteId = remote.remoteId,
+            productId = resolvedProdId,
+            customerName = remote.customerName,
+            rating = remote.rating,
+            reviewText = remote.reviewText,
+            isVerifiedPurchase = remote.isVerifiedPurchase,
+            createdAt = remote.createdAt,
+            isApproved = remote.isApproved
+          )
+        }
+        if (toSave.isNotEmpty()) {
+          reviewDao.insertAll(toSave)
+        }
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Reviews sync skipped: ${e.message}")
+    }
   }
 
   // Banners
+  private fun toBanner(entity: BannerEntity): HomeBanner {
+    return HomeBanner(
+      id = entity.id,
+      remoteId = entity.remoteId,
+      title = entity.title,
+      subtitle = entity.subtitle,
+      buttonText = entity.buttonText,
+      targetCategory = entity.targetCategory,
+      imageResName = entity.imageResName,
+      sortOrder = entity.sortOrder,
+      isActive = entity.isActive,
+      updatedAt = entity.updatedAt
+    )
+  }
+
+  private fun toBannerEntity(banner: HomeBanner): BannerEntity {
+    return BannerEntity(
+      id = banner.id,
+      remoteId = banner.remoteId,
+      title = banner.title,
+      subtitle = banner.subtitle,
+      buttonText = banner.buttonText,
+      targetCategory = banner.targetCategory,
+      imageResName = banner.imageResName,
+      sortOrder = banner.sortOrder,
+      isActive = banner.isActive,
+      updatedAt = banner.updatedAt
+    )
+  }
+
   val activeBanners: Flow<List<HomeBanner>> =
-    bannerDao.getActiveBanners().map { list ->
-      list.map {
-        HomeBanner(
-          id = it.id,
-          title = it.title,
-          subtitle = it.subtitle,
-          buttonText = it.buttonText,
-          targetCategory = it.targetCategory,
-          imageResName = it.imageResName,
-          isActive = it.isActive
-        )
-      }
-    }
+    bannerDao.getActiveBanners().map { list -> list.map { toBanner(it) } }
 
   val allBannersAdmin: Flow<List<HomeBanner>> =
-    bannerDao.getAllBannersAdmin().map { list ->
-      list.map {
-        HomeBanner(
-          id = it.id,
-          title = it.title,
-          subtitle = it.subtitle,
-          buttonText = it.buttonText,
-          targetCategory = it.targetCategory,
-          imageResName = it.imageResName,
-          isActive = it.isActive
-        )
-      }
-    }
+    bannerDao.getAllBannersAdmin().map { list -> list.map { toBanner(it) } }
 
   suspend fun saveBanner(banner: HomeBanner, actingUser: User? = null): Result<Unit> {
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
-    bannerDao.insertBanner(
-      BannerEntity(
-        id = banner.id,
-        title = banner.title,
-        subtitle = banner.subtitle,
-        buttonText = banner.buttonText,
-        targetCategory = banner.targetCategory,
-        imageResName = banner.imageResName,
-        isActive = banner.isActive
-      )
+    val remoteId = banner.remoteId.ifBlank { UUID.randomUUID().toString() }
+    val localId = if (banner.id > 0L) banner.id else allocateLocalBannerId(remoteId)
+    val now = System.currentTimeMillis()
+    var prepared = banner.copy(
+      id = localId,
+      remoteId = remoteId,
+      title = banner.title.trim(),
+      subtitle = banner.subtitle.trim(),
+      buttonText = banner.buttonText.ifBlank { "Shop Now" },
+      targetCategory = banner.targetCategory.ifBlank { "men" },
+      updatedAt = now
     )
+
+    if (isFirebaseCloudActive()) {
+      val remoteRes = firebaseDataSource!!.upsertBanner(prepared)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to sync banner to Firebase Firestore"))
+      }
+      val synced = remoteRes.getOrNull()
+      if (synced != null) {
+        prepared = synced.copy(id = localId, remoteId = synced.remoteId.ifBlank { remoteId }, updatedAt = now)
+      }
+    }
+
+    bannerDao.insertBanner(toBannerEntity(prepared))
     return Result.success(Unit)
   }
 
   suspend fun deleteBanner(id: Long, actingUser: User? = null): Result<Unit> {
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    val existing = bannerDao.getBannerById(id)
+    if (isFirebaseCloudActive() && existing != null && existing.remoteId.isNotBlank()) {
+      val remoteRes = firebaseDataSource!!.deleteBanner(existing.remoteId)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to delete banner from Firebase Firestore"))
+      }
     }
     bannerDao.deleteBanner(id)
     return Result.success(Unit)
@@ -1349,6 +2308,8 @@ class ArshadRepository(
       list.map {
         NotificationItem(
           id = it.id,
+          remoteId = it.remoteId,
+          dedupKey = it.dedupKey,
           title = it.title,
           message = it.message,
           type = it.type,
@@ -1364,21 +2325,182 @@ class ArshadRepository(
   suspend fun markNotificationAsRead(id: Long) =
     notificationDao.markAsRead(id)
 
+  suspend fun markAllNotificationsAsRead() =
+    notificationDao.markAllAsRead()
+
+  suspend fun syncDeviceToken(
+    user: User?,
+    notificationsEnabled: Boolean,
+    fcmTokenOverride: String? = null
+  ): Result<Boolean> {
+    val ctx = context ?: return Result.failure(IllegalStateException("Missing context"))
+    val client = supabaseClient ?: return Result.failure(IllegalStateException("SupabaseClient unavailable"))
+    if (supabaseConfig?.isConfigured() != true) {
+      return Result.failure(IllegalStateException("Supabase not configured"))
+    }
+
+    val deviceId = PushNotificationManager.getOrCreateDeviceId(ctx)
+    val token = fcmTokenOverride?.trim()?.takeIf { it.isNotBlank() }
+      ?: PushNotificationManager.getCachedFcmToken(ctx)
+
+    val effectiveEnabled = notificationsEnabled && PushNotificationManager.hasPostNotificationPermission(ctx)
+    val registration = DeviceTokenRegistration(
+      deviceId = deviceId,
+      fcmToken = token,
+      userUid = user?.uid ?: "guest_user",
+      isGuest = user == null,
+      role = user?.role?.lowercase(Locale.ROOT) ?: "guest",
+      notificationsEnabled = effectiveEnabled,
+      platform = "android",
+      appVersion = com.example.BuildConfig.VERSION_NAME
+    )
+    return client.upsertDeviceToken(registration)
+  }
+
+  suspend fun fetchRegisteredDeviceCount(): Result<Int> {
+    val client = supabaseClient ?: return Result.failure(IllegalStateException("Supabase unavailable"))
+    return client.fetchRegisteredDeviceCount()
+  }
+
+  suspend fun syncNotificationsFromSupabase(): Result<Int> {
+    val client = supabaseClient ?: return Result.failure(IllegalStateException("Supabase unavailable"))
+    if (supabaseConfig?.isConfigured() != true || client.isQuotaRestricted()) {
+      return Result.success(0)
+    }
+    return try {
+      val fetchRes = client.fetchNotifications(limit = 40)
+      fetchRes.map { remoteList ->
+        var insertedCount = 0
+        val localDeviceId = context?.let { PushNotificationManager.getOrCreateDeviceId(it) }.orEmpty()
+        for (remote in remoteList) {
+          val effDedup = remote.dedupKey.ifBlank { remote.id }
+          val alreadyExists = notificationDao.countByRemoteOrDedupKey(remote.id, effDedup) > 0 ||
+            notificationDao.countRecentDuplicates(remote.title, remote.message, remote.createdAtMs - 60_000L) > 0
+          if (!alreadyExists) {
+            notificationDao.insertNotification(
+              NotificationEntity(
+                remoteId = remote.id,
+                dedupKey = effDedup,
+                title = remote.title,
+                message = remote.message,
+                type = remote.type,
+                imageUrl = remote.imageUrl,
+                actionLink = remote.actionLink,
+                deliveryStatus = "DELIVERED",
+                timestamp = remote.createdAtMs,
+                isRead = remote.senderDeviceId == localDeviceId
+              )
+            )
+            if (context != null && effDedup.isNotBlank()) {
+              PushNotificationManager.markDedupKeyProcessed(context, effDedup)
+            }
+            insertedCount++
+          }
+        }
+        insertedCount
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "syncNotificationsFromSupabase notice: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  suspend fun publishAdminNotification(
+    title: String,
+    message: String,
+    type: String = "ANNOUNCEMENT",
+    imageUrl: String = "",
+    actionLink: String = "",
+    productId: Long = 0L,
+    productSupabaseId: String = "",
+    orderNumber: String = "",
+    explicitDedupKey: String = "",
+    actingUser: User? = null
+  ): Result<BroadcastDispatchResult> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+
+    val cleanTitle = title.trim()
+    val cleanMessage = message.trim()
+    if (cleanTitle.isBlank() || cleanMessage.isBlank()) {
+      return Result.failure(IllegalArgumentException("Please provide both a title and message."))
+    }
+
+    val remoteId = UUID.randomUUID().toString()
+    val dedupKey = explicitDedupKey.ifBlank { "notif_$remoteId" }
+    val recentThreshold = System.currentTimeMillis() - 60_000L
+
+    if (notificationDao.countByRemoteOrDedupKey(remoteId, dedupKey) > 0 ||
+      notificationDao.countRecentDuplicates(cleanTitle, cleanMessage, recentThreshold) > 0
+    ) {
+      return Result.failure(IllegalStateException("Duplicate notification detected. Please wait a moment before resending."))
+    }
+
+    // Mark as already processed on Admin's own device before broadcasting to prevent Realtime/FCM echo duplicates
+    val senderDeviceId = context?.let { ctx ->
+      PushNotificationManager.markDedupKeyProcessed(ctx, dedupKey)
+      PushNotificationManager.markDedupKeyProcessed(ctx, remoteId)
+      PushNotificationManager.getOrCreateDeviceId(ctx)
+    }.orEmpty()
+
+    var dispatchResult = BroadcastDispatchResult(
+      remoteId = remoteId,
+      dedupKey = dedupKey,
+      savedToSupabase = false,
+      fcmDispatched = false,
+      deliveryStatus = "LOCAL_ONLY"
+    )
+
+    if (supabaseConfig?.isConfigured() == true && supabaseClient != null) {
+      val remotePayload = RemoteNotificationRecord(
+        id = remoteId,
+        dedupKey = dedupKey,
+        title = cleanTitle,
+        message = cleanMessage,
+        type = type.uppercase(Locale.ROOT),
+        imageUrl = imageUrl.trim(),
+        actionLink = actionLink.trim(),
+        productId = productId,
+        productSupabaseId = productSupabaseId,
+        orderNumber = orderNumber,
+        targetAudience = "all_customers",
+        senderDeviceId = senderDeviceId
+      )
+      supabaseClient.publishNotification(remotePayload).onSuccess { res ->
+        dispatchResult = res
+      }
+    }
+
+    // Persist in local Room history log
+    notificationDao.insertNotification(
+      NotificationEntity(
+        remoteId = remoteId,
+        dedupKey = dedupKey,
+        title = cleanTitle,
+        message = cleanMessage,
+        type = type.uppercase(Locale.ROOT),
+        imageUrl = imageUrl.trim(),
+        actionLink = actionLink.trim(),
+        deliveryStatus = dispatchResult.deliveryStatus,
+        timestamp = System.currentTimeMillis(),
+        isRead = true
+      )
+    )
+
+    return Result.success(dispatchResult)
+  }
+
   suspend fun sendPromoNotification(title: String, message: String, actingUser: User? = null): Result<Unit> {
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
-    notificationDao.insertNotification(
-      NotificationEntity(
-        title = title,
-        message = message,
-        type = "PROMO",
-        imageUrl = "",
-        actionLink = "",
-        deliveryStatus = "SENT"
-      )
-    )
-    return Result.success(Unit)
+    return publishAdminNotification(
+      title = title,
+      message = message,
+      type = "PROMO",
+      actingUser = actingUser
+    ).map { Unit }
   }
 
   suspend fun insertNotification(
@@ -1387,20 +2509,35 @@ class ArshadRepository(
     type: String = "NEW_PRODUCT",
     imageUrl: String = "",
     actionLink: String = "",
-    deliveryStatus: String = "DELIVERED"
+    deliveryStatus: String = "DELIVERED",
+    remoteId: String = "",
+    dedupKey: String = ""
   ): Boolean {
+    val cleanTitle = title.trim()
+    val cleanMessage = message.trim()
+    val effDedup = dedupKey.trim().ifBlank { remoteId.trim() }
+
+    if (remoteId.isNotBlank() || effDedup.isNotBlank()) {
+      if (notificationDao.countByRemoteOrDedupKey(remoteId.trim(), effDedup) > 0) {
+        Log.d(TAG, "Skipping duplicate notification by remote/dedup key: $effDedup")
+        return false
+      }
+    }
+
     // Prevent duplicate notification within 60 seconds
     val recentThreshold = System.currentTimeMillis() - 60000L
-    val duplicateCount = notificationDao.countRecentDuplicates(title.trim(), message.trim(), recentThreshold)
+    val duplicateCount = notificationDao.countRecentDuplicates(cleanTitle, cleanMessage, recentThreshold)
     if (duplicateCount > 0) {
-      Log.d(TAG, "Skipping duplicate notification: $title")
+      Log.d(TAG, "Skipping duplicate notification: $cleanTitle")
       return false
     }
 
     notificationDao.insertNotification(
       NotificationEntity(
-        title = title.trim(),
-        message = message.trim(),
+        remoteId = remoteId.trim(),
+        dedupKey = effDedup,
+        title = cleanTitle,
+        message = cleanMessage,
         type = type,
         imageUrl = imageUrl.trim(),
         actionLink = actionLink.trim(),
@@ -1416,7 +2553,13 @@ class ArshadRepository(
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
+    val existing = notificationDao.getNotificationById(id)
     notificationDao.deleteNotificationById(id)
+    if (existing != null && existing.remoteId.isNotBlank()) {
+      try {
+        supabaseClient?.deleteRemoteNotification(existing.remoteId)
+      } catch (_: Exception) {}
+    }
     return Result.success(Unit)
   }
 
@@ -1430,10 +2573,29 @@ class ArshadRepository(
           currencySymbol = entity.currencySymbol,
           defaultDeliveryFee = entity.defaultDeliveryFee,
           freeDeliveryThreshold = entity.freeDeliveryThreshold,
+          isFreeDeliveryEnabled = entity.isFreeDeliveryEnabled,
+          freeDeliveryProgressMessage = entity.freeDeliveryProgressMessage,
+          freeDeliveryUnlockedMessage = entity.freeDeliveryUnlockedMessage,
           isMaintenanceMode = entity.isMaintenanceMode,
           aboutText = entity.aboutText,
           tagline = entity.tagline,
-          ownerName = entity.ownerName
+          ownerName = entity.ownerName,
+          storeLocation = entity.storeLocation,
+          websiteUrl = entity.websiteUrl,
+          isCodEnabled = entity.isCodEnabled,
+          isBankTransferEnabled = entity.isBankTransferEnabled,
+          isJazzCashEnabled = entity.isJazzCashEnabled,
+          isEasyPaisaEnabled = entity.isEasyPaisaEnabled,
+          bankName = entity.bankName,
+          bankAccountTitle = entity.bankAccountTitle,
+          bankAccountNumber = entity.bankAccountNumber,
+          bankIban = entity.bankIban,
+          jazzCashNumber = entity.jazzCashNumber,
+          jazzCashAccountTitle = entity.jazzCashAccountTitle,
+          easyPaisaNumber = entity.easyPaisaNumber,
+          easyPaisaAccountTitle = entity.easyPaisaAccountTitle,
+          paymentInstructions = entity.paymentInstructions,
+          updatedAt = entity.updatedAt
         )
       } else {
         AppSettings()
@@ -1444,20 +2606,16 @@ class ArshadRepository(
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
-    settingsDao.saveSettings(
-      AppSettingsEntity(
-        id = 1,
-        whatsappNumber = settings.whatsappNumber,
-        supportEmail = settings.supportEmail,
-        currencySymbol = settings.currencySymbol,
-        defaultDeliveryFee = settings.defaultDeliveryFee,
-        freeDeliveryThreshold = settings.freeDeliveryThreshold,
-        isMaintenanceMode = settings.isMaintenanceMode,
-        aboutText = settings.aboutText,
-        tagline = settings.tagline,
-        ownerName = settings.ownerName
-      )
-    )
+    val now = System.currentTimeMillis()
+    var prepared = settings.copy(updatedAt = now)
+    if (isFirebaseCloudActive()) {
+      val remoteRes = firebaseDataSource!!.upsertAppSettings(prepared)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to sync store settings to Firebase Firestore"))
+      }
+      remoteRes.getOrNull()?.let { prepared = it }
+    }
+    settingsDao.saveSettings(toAppSettingsEntity(prepared))
     return Result.success(Unit)
   }
 
@@ -1568,6 +2726,17 @@ class ArshadRepository(
     return try {
       val insertedId = userDao.insertUser(userEntity)
       val createdUser = userEntity.copy(id = insertedId)
+      syncSupabaseAuthOnRegister(cleanEmail, password, cleanUsername)
+      CoroutineScope(Dispatchers.IO).launch {
+        upsertCustomerProfileWithAggregatedOrders(
+          CustomerProfileSummary(
+            userUid = createdUser.uid,
+            username = createdUser.username,
+            email = createdUser.email,
+            createdAt = createdUser.createdAt
+          )
+        )
+      }
       Result.success(toUser(createdUser))
     } catch (e: android.database.sqlite.SQLiteConstraintException) {
       if (e.message?.contains("users.username", ignoreCase = true) == true) {
@@ -1595,35 +2764,152 @@ class ArshadRepository(
       return Result.failure(IllegalArgumentException("Email, username or password is incorrect."))
     }
 
-    // Look up by email
-    val user = userDao.getUserByEmail(cleanEmail)
+    // Look up locally first
+    val localUser = userDao.getUserByEmail(cleanEmail)
+    if (localUser != null) {
+      // Verify username belongs to the same account (or allow standard admin aliases for the verified admin account)
+      val isUsernameMatch = localUser.username.equals(cleanUsername, ignoreCase = true) ||
+        (localUser.role.equals("admin", ignoreCase = true) && (
+          cleanUsername.equals("admin", ignoreCase = true) ||
+            cleanUsername.equals("arshad_admin", ignoreCase = true) ||
+            cleanUsername.equals("arshad", ignoreCase = true) ||
+            cleanUsername.equals(cleanEmail, ignoreCase = true)
+        ))
+
+      if (!isUsernameMatch) {
+        return Result.failure(IllegalArgumentException("Email, username or password is incorrect."))
+      }
+
+      val isPasswordCorrect = com.example.util.SecurityHelper.verifyPassword(
+        password = password,
+        salt = localUser.salt,
+        expectedHash = localUser.passwordHash
+      )
+      if (!isPasswordCorrect) {
+        return Result.failure(IllegalArgumentException("Email, username or password is incorrect."))
+      }
+
+      syncSupabaseAuthOnLogin(cleanEmail, password, localUser.username)
+      if (!localUser.role.equals("admin", ignoreCase = true)) {
+        CoroutineScope(Dispatchers.IO).launch {
+          upsertCustomerProfileWithAggregatedOrders(
+            CustomerProfileSummary(
+              userUid = localUser.uid,
+              username = localUser.username,
+              email = localUser.email,
+              createdAt = localUser.createdAt
+            )
+          )
+        }
+      }
+      return Result.success(toUser(localUser))
+    }
+
+    // Fallback: authenticate against live Supabase Auth (e.g., customer registered via website/another device)
+    val remoteClient = supabaseClient
+      ?: return Result.failure(IllegalArgumentException("Email, username or password is incorrect."))
+    val remoteAuth = remoteClient.signInWithPassword(cleanEmail, password).getOrNull()
       ?: return Result.failure(IllegalArgumentException("Email, username or password is incorrect."))
 
-    // Verify username belongs to the same account (or allow standard admin aliases for the verified admin account)
-    val isUsernameMatch = user.username.equals(cleanUsername, ignoreCase = true) ||
-      (user.role.equals("admin", ignoreCase = true) && (
-        cleanUsername.equals("admin", ignoreCase = true) ||
-          cleanUsername.equals("arshad_admin", ignoreCase = true) ||
-          cleanUsername.equals("arshad", ignoreCase = true) ||
-          cleanUsername.equals(cleanEmail, ignoreCase = true)
-      ))
-
-    if (!isUsernameMatch) {
+    val remoteUsername = remoteAuth.username.ifBlank { cleanUsername }
+    if (!remoteUsername.equals(cleanUsername, ignoreCase = true) &&
+      !cleanUsername.equals(cleanEmail, ignoreCase = true)
+    ) {
+      remoteClient.clearAuthSession()
       return Result.failure(IllegalArgumentException("Email, username or password is incorrect."))
     }
 
-    // Verify password hash
-    val isPasswordCorrect = com.example.util.SecurityHelper.verifyPassword(
-      password = password,
-      salt = user.salt,
-      expectedHash = user.passwordHash
+    val salt = com.example.util.SecurityHelper.generateSalt()
+    val passwordHash = com.example.util.SecurityHelper.hashPassword(password, salt)
+    val role = if (isAllowlistedAdminEmail(cleanEmail)) "admin" else "customer"
+    val resolvedUid = remoteAuth.userId.ifBlank { "ac_user_" + UUID.randomUUID().toString().replace("-", "").take(16) }
+    val existingByEmail = userDao.getUserByEmail(cleanEmail)
+    if (existingByEmail != null) {
+      val updated = existingByEmail.copy(
+        passwordHash = passwordHash,
+        salt = salt,
+        role = if (isAllowlistedAdminEmail(cleanEmail)) "admin" else existingByEmail.role.lowercase()
+      )
+      try {
+        userDao.updateUser(updated)
+      } catch (_: Exception) {}
+      return Result.success(toUser(updated))
+    }
+    val safeUsername = if (userDao.isUsernameTaken(remoteUsername)) {
+      "${remoteUsername}_${resolvedUid.takeLast(4)}"
+    } else {
+      remoteUsername
+    }
+    val syncedEntity = UserEntity(
+      uid = resolvedUid,
+      email = cleanEmail,
+      username = safeUsername,
+      passwordHash = passwordHash,
+      salt = salt,
+      role = role,
+      createdAt = System.currentTimeMillis()
     )
-
-    if (!isPasswordCorrect) {
-      return Result.failure(IllegalArgumentException("Email, username or password is incorrect."))
+    return try {
+      val insertedId = userDao.insertUser(syncedEntity)
+      Result.success(toUser(syncedEntity.copy(id = insertedId)))
+    } catch (_: Exception) {
+      userDao.getUserByEmail(cleanEmail)?.let { Result.success(toUser(it)) }
+        ?: Result.success(toUser(syncedEntity))
     }
+  }
 
-    return Result.success(toUser(user))
+  private fun isAllowlistedAdminEmail(email: String): Boolean {
+    val clean = email.trim().lowercase()
+    return clean == "info@arshadcollection.store" || clean == "info.arshadcollection@gmail.com"
+  }
+
+  private suspend fun syncSupabaseAuthOnRegister(email: String, password: String, username: String) {
+    val client = supabaseClient ?: return
+    if (supabaseConfig?.isConfigured() != true) return
+    val signUpRes = client.signUpWithPassword(email, password, username)
+    if (signUpRes.isFailure) {
+      client.signInWithPassword(email, password)
+    }
+  }
+
+  private suspend fun syncSupabaseAuthOnLogin(email: String, password: String, username: String) {
+    val client = supabaseClient ?: return
+    if (supabaseConfig?.isConfigured() != true) return
+    val signInRes = client.signInWithPassword(email, password)
+    if (signInRes.isFailure) {
+      client.signUpWithPassword(email, password, username)
+    }
+  }
+
+  suspend fun authenticateAdminSupabase(email: String, password: String): Result<String> {
+    val client = supabaseClient
+      ?: return Result.failure(IllegalStateException("Supabase client is unavailable."))
+    if (supabaseConfig?.isConfigured() != true) {
+      return Result.failure(IllegalStateException("Supabase is not configured."))
+    }
+    val cleanEmail = email.trim().lowercase()
+    if (cleanEmail.isBlank() || password.isBlank()) {
+      return Result.failure(IllegalArgumentException("Please enter your Supabase admin email and password."))
+    }
+    val authRes = client.signInWithPassword(cleanEmail, password)
+    if (authRes.isSuccess) {
+      supabaseRealtimeManager?.reconnect()
+      syncAllFromSupabase(force = true)
+      return Result.success(authRes.getOrThrow().email.ifBlank { cleanEmail })
+    }
+    return Result.failure(authRes.exceptionOrNull() ?: Exception("Supabase authentication failed"))
+  }
+
+  fun getSupabaseAuthEmail(): String = supabaseClient?.getAuthEmail().orEmpty()
+
+  fun isSupabaseCloudAuthenticated(): Boolean = supabaseClient?.hasAuthenticatedSession() == true
+
+  suspend fun refreshSupabaseSessionIfNeeded(): Boolean {
+    return supabaseClient?.refreshSessionIfNeeded() == true
+  }
+
+  fun clearSupabaseAuthSession() {
+    supabaseClient?.clearAuthSession()
   }
 
   suspend fun requestPasswordReset(email: String): Result<PasswordResetInitiation> {
@@ -1774,21 +3060,42 @@ class ArshadRepository(
   }
 
   suspend fun saveUserAddress(address: SavedAddress) {
+    val cleanAddress = address.address.trim()
+    val cleanCity = address.city.trim().ifBlank { "Karachi" }
+    val cleanArea = address.area.trim()
+    val cleanPhone = address.phone.trim()
+    val cleanEmail = address.email.trim().lowercase(Locale.ROOT)
+    val cleanName = address.fullName.trim()
     savedAddressDao.saveAddress(
       SavedAddressEntity(
         id = address.id,
         userUid = address.userUid,
-        fullName = address.fullName.trim(),
-        phone = address.phone.trim(),
-        email = address.email.trim(),
-        address = address.address.trim(),
-        city = address.city.trim().ifBlank { "Karachi" },
-        area = address.area.trim(),
+        fullName = cleanName,
+        phone = cleanPhone,
+        email = cleanEmail,
+        address = cleanAddress,
+        city = cleanCity,
+        area = cleanArea,
         postalCode = address.postalCode.trim(),
         isDefault = true,
         updatedAt = System.currentTimeMillis()
       )
     )
+    if (isCloudConfigured() && (cleanEmail.isNotBlank() || address.userUid.isNotBlank())) {
+      CoroutineScope(Dispatchers.IO).launch {
+        upsertCustomerProfileWithAggregatedOrders(
+          CustomerProfileSummary(
+            userUid = address.userUid,
+            username = cleanName,
+            email = cleanEmail,
+            phone = cleanPhone,
+            city = cleanCity,
+            area = cleanArea,
+            address = cleanAddress
+          )
+        )
+      }
+    }
   }
 
   suspend fun mergeGuestCartOnLogin(user: User) {
@@ -1800,6 +3107,57 @@ class ArshadRepository(
     return userDao.getUserByUid(uid)?.let { toUser(it) }
   }
 
+  /**
+   * Reconciles a cryptographically verified persisted session with Room on startup.
+   * Ensures Admin and Customer sessions remain intact even if Room DB was migrated or recreated.
+   */
+  suspend fun reconcileRestoredUser(restoredUser: User): User {
+    val cleanEmail = restoredUser.email.trim().lowercase()
+    val existing = userDao.getUserByUid(restoredUser.uid)
+      ?: if (cleanEmail.isNotBlank()) userDao.getUserByEmail(cleanEmail) else null
+    if (existing != null) {
+      val safeRole = if (existing.role.equals("admin", ignoreCase = true) && isAllowlistedAdminEmail(existing.email)) {
+        "admin"
+      } else {
+        "customer"
+      }
+      return toUser(existing).copy(role = safeRole)
+    }
+
+    if (restoredUser.role.equals("admin", ignoreCase = true) && isAllowlistedAdminEmail(cleanEmail)) {
+      ensureAdminAccountSeeded()
+      val adminEntity = userDao.getUserByEmail("info@arshadcollection.store")
+        ?: userDao.getUserByEmail(cleanEmail)
+      return if (adminEntity != null) toUser(adminEntity) else restoredUser.copy(role = "admin")
+    }
+
+    val safeUsername = if (userDao.isUsernameTaken(restoredUser.username)) {
+      "${restoredUser.username}_${restoredUser.uid.takeLast(4)}"
+    } else {
+      restoredUser.username
+    }
+    val salt = com.example.util.SecurityHelper.generateSalt()
+    val placeholderHash = com.example.util.SecurityHelper.hashPassword(
+      com.example.util.SecurityHelper.generateStrongPassword(24),
+      salt
+    )
+    val entity = UserEntity(
+      uid = restoredUser.uid,
+      email = cleanEmail,
+      username = safeUsername,
+      passwordHash = placeholderHash,
+      salt = salt,
+      role = "customer",
+      createdAt = if (restoredUser.createdAt > 0L) restoredUser.createdAt else System.currentTimeMillis()
+    )
+    return try {
+      val insertedId = userDao.insertUser(entity)
+      toUser(entity.copy(id = insertedId))
+    } catch (_: Exception) {
+      userDao.getUserByEmail(cleanEmail)?.let { toUser(it) } ?: restoredUser.copy(role = "customer")
+    }
+  }
+
   suspend fun getUserById(id: Long): User? {
     return userDao.getUserById(id)?.let { toUser(it) }
   }
@@ -1808,6 +3166,7 @@ class ArshadRepository(
   private fun toReturnExchangeRequest(entity: ReturnExchangeEntity): ReturnExchangeRequest {
     return ReturnExchangeRequest(
       id = entity.id,
+      remoteId = entity.remoteId,
       orderNumber = entity.orderNumber,
       customerName = entity.customerName,
       customerPhone = entity.customerPhone,
@@ -1834,23 +3193,39 @@ class ArshadRepository(
     customerEmail: String,
     requestType: String,
     reason: String,
-    details: String
+    details: String,
+    userId: String = ""
   ): Result<ReturnExchangeRequest> {
     if (orderNumber.isBlank() || customerName.isBlank() || customerPhone.isBlank()) {
       return Result.failure(IllegalArgumentException("Please provide Order Number, Name and Phone."))
     }
+    var assignedRemoteId = UUID.randomUUID().toString()
     val entity = ReturnExchangeEntity(
+      remoteId = assignedRemoteId,
       orderNumber = orderNumber.trim(),
       customerName = customerName.trim(),
       customerPhone = customerPhone.trim(),
-      customerEmail = customerEmail.trim().lowercase(),
+      customerEmail = customerEmail.trim().lowercase(Locale.ROOT),
       requestType = if (requestType.equals("RETURN", ignoreCase = true)) "RETURN" else "EXCHANGE",
       reason = reason.trim(),
       details = details.trim(),
       status = "PENDING",
       createdAt = System.currentTimeMillis()
     )
-    val insertedId = returnExchangeDao.insertRequest(entity)
+    val initialDomain = toReturnExchangeRequest(entity)
+    if (isFirebaseCloudActive()) {
+      val remoteRes = firebaseDataSource!!.createReturnRequest(initialDomain, userId)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to submit return request to Firebase Firestore"))
+      }
+      val persistedRemoteId = remoteRes.getOrNull().orEmpty()
+      if (persistedRemoteId.isNotBlank()) {
+        assignedRemoteId = persistedRemoteId
+      }
+    }
+    val finalEntity = entity.copy(remoteId = assignedRemoteId)
+    val insertedId = returnExchangeDao.upsertByRemoteId(finalEntity)
+    val domainReq = toReturnExchangeRequest(finalEntity.copy(id = insertedId))
     notificationDao.insertNotification(
       NotificationEntity(
         title = "Return/Exchange Request Received",
@@ -1858,7 +3233,7 @@ class ArshadRepository(
         type = "ORDER"
       )
     )
-    return Result.success(toReturnExchangeRequest(entity.copy(id = insertedId)))
+    return Result.success(domainReq)
   }
 
   suspend fun updateReturnRequestStatus(
@@ -1870,11 +3245,27 @@ class ArshadRepository(
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
-    returnExchangeDao.updateStatus(id, status.uppercase(), adminNotes)
+    val normalizedStatus = status.uppercase(Locale.ROOT)
+    val existing = returnExchangeDao.getRequestById(id)
+    val assignedRemoteId = existing?.remoteId?.ifBlank { UUID.randomUUID().toString() }.orEmpty()
+    if (existing != null && isFirebaseCloudActive()) {
+      val remoteRes = firebaseDataSource!!.updateReturnRequestStatus(
+        remoteId = assignedRemoteId,
+        status = normalizedStatus,
+        adminNotes = adminNotes
+      )
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to update return request status in Firebase Firestore"))
+      }
+    }
+    if (existing != null && existing.remoteId.isBlank() && assignedRemoteId.isNotBlank()) {
+      returnExchangeDao.updateRemoteId(id, assignedRemoteId)
+    }
+    returnExchangeDao.updateStatus(id, normalizedStatus, adminNotes)
     notificationDao.insertNotification(
       NotificationEntity(
         title = "Return/Exchange Update",
-        message = "Request #$id status has been updated to $status.${if (adminNotes.isNotBlank()) " Note: $adminNotes" else ""}",
+        message = "Request #$id status has been updated to $normalizedStatus.${if (adminNotes.isNotBlank()) " Note: $adminNotes" else ""}",
         type = "ORDER"
       )
     )
@@ -1885,6 +3276,7 @@ class ArshadRepository(
   private fun toAccountDeletionRequest(entity: AccountDeletionEntity): AccountDeletionRequest {
     return AccountDeletionRequest(
       id = entity.id,
+      remoteId = entity.remoteId,
       userId = entity.userId,
       userEmail = entity.userEmail,
       username = entity.username,
@@ -1911,11 +3303,13 @@ class ArshadRepository(
     username: String,
     reason: String
   ): Result<AccountDeletionRequest> {
-    val cleanEmail = userEmail.trim().lowercase()
+    val cleanEmail = userEmail.trim().lowercase(Locale.ROOT)
     if (cleanEmail.isBlank()) {
       return Result.failure(IllegalArgumentException("Email is required."))
     }
+    var assignedRemoteId = UUID.randomUUID().toString()
     val entity = AccountDeletionEntity(
+      remoteId = assignedRemoteId,
       userId = userId,
       userEmail = cleanEmail,
       username = username.trim(),
@@ -1923,7 +3317,20 @@ class ArshadRepository(
       status = "PENDING_REVIEW",
       createdAt = System.currentTimeMillis()
     )
-    val insertedId = accountDeletionDao.insertRequest(entity)
+    val initialDomain = toAccountDeletionRequest(entity)
+    if (isFirebaseCloudActive()) {
+      val remoteRes = firebaseDataSource!!.createAccountDeletionRequest(initialDomain)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to submit account deletion request to Firebase Firestore"))
+      }
+      val persistedRemoteId = remoteRes.getOrNull().orEmpty()
+      if (persistedRemoteId.isNotBlank()) {
+        assignedRemoteId = persistedRemoteId
+      }
+    }
+    val finalEntity = entity.copy(remoteId = assignedRemoteId)
+    val insertedId = accountDeletionDao.upsertByRemoteId(finalEntity)
+    val domainReq = toAccountDeletionRequest(finalEntity.copy(id = insertedId))
     notificationDao.insertNotification(
       NotificationEntity(
         title = "Account Deletion Request Submitted",
@@ -1931,7 +3338,7 @@ class ArshadRepository(
         type = "SYSTEM"
       )
     )
-    return Result.success(toAccountDeletionRequest(entity.copy(id = insertedId)))
+    return Result.success(domainReq)
   }
 
   suspend fun updateAccountDeletionStatus(
@@ -1943,7 +3350,23 @@ class ArshadRepository(
     if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
       return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
     }
-    accountDeletionDao.updateStatus(id, status.uppercase(), adminNotes)
+    val normalizedStatus = status.uppercase(Locale.ROOT)
+    val existing = accountDeletionDao.getRequestById(id)
+    val assignedRemoteId = existing?.remoteId?.ifBlank { UUID.randomUUID().toString() }.orEmpty()
+    if (existing != null && isFirebaseCloudActive()) {
+      val remoteRes = firebaseDataSource!!.updateAccountDeletionStatus(
+        remoteId = assignedRemoteId,
+        status = normalizedStatus,
+        adminNotes = adminNotes
+      )
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to update deletion request status in Firebase Firestore"))
+      }
+    }
+    if (existing != null && existing.remoteId.isBlank() && assignedRemoteId.isNotBlank()) {
+      accountDeletionDao.updateRemoteId(id, assignedRemoteId)
+    }
+    accountDeletionDao.updateStatus(id, normalizedStatus, adminNotes)
     return Result.success(Unit)
   }
 
@@ -1959,9 +3382,172 @@ class ArshadRepository(
     if (targetEmail.equals("info@arshadcollection.store", ignoreCase = true)) {
       return Result.failure(IllegalArgumentException("Master admin account cannot be deleted."))
     }
+    val completionNote = "Account credentials deleted per customer request. Transactional ledger retained per statutory requirements."
+    val existing = accountDeletionDao.getRequestById(requestId)
+    val assignedRemoteId = existing?.remoteId?.ifBlank { UUID.randomUUID().toString() }.orEmpty()
+    if (existing != null && isFirebaseCloudActive()) {
+      val remoteRes = firebaseDataSource!!.updateAccountDeletionStatus(
+        remoteId = assignedRemoteId,
+        status = "COMPLETED",
+        adminNotes = completionNote
+      )
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to complete account deletion in Firebase Firestore"))
+      }
+    }
+    if (existing != null && existing.remoteId.isBlank() && assignedRemoteId.isNotBlank()) {
+      accountDeletionDao.updateRemoteId(requestId, assignedRemoteId)
+    }
     userDao.deleteUserByUid(targetUserId)
-    accountDeletionDao.updateStatus(requestId, "COMPLETED", "Account credentials deleted per customer request. Transactional ledger retained per statutory requirements.")
+    accountDeletionDao.updateStatus(requestId, "COMPLETED", completionNote)
     return Result.success(Unit)
+  }
+
+  // --- Centralized Customer Directory & CRM Profiles ---
+  val customerProfilesSummary: Flow<List<CustomerProfileSummary>> = combine(
+    userDao.getAllUsersFlow(),
+    savedAddressDao.getAllSavedAddressesFlow(),
+    orderDao.getAllOrders(),
+    _remoteCustomerProfiles
+  ) { users, addresses, orders, remoteProfiles ->
+    aggregateCustomerProfiles(
+      users = users,
+      addresses = addresses,
+      orders = orders.map { toCustomerOrder(it) },
+      remoteProfiles = remoteProfiles
+    )
+  }
+
+  suspend fun syncCustomerProfilesFromSupabase() {
+    val client = supabaseClient ?: return
+    if (!isCloudConfigured() || client.isQuotaRestricted()) return
+    try {
+      client.fetchCustomerProfiles().onSuccess { remoteList ->
+        _remoteCustomerProfiles.value = remoteList
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Customer profiles sync skipped: ${e.message}")
+    }
+  }
+
+  private suspend fun upsertCustomerProfileWithAggregatedOrders(seed: CustomerProfileSummary) {
+    val client = supabaseClient ?: return
+    if (!isCloudConfigured() || client.isQuotaRestricted()) return
+    if (seed.email.equals("info@arshadcollection.store", ignoreCase = true)) return
+    val orders = orderDao.getAllOrdersSync().map { toCustomerOrder(it) }.filter { ord ->
+      (seed.email.isNotBlank() && ord.email.equals(seed.email, ignoreCase = true)) ||
+        (seed.phone.isNotBlank() && ord.phone == seed.phone) ||
+        (seed.userUid.isNotBlank() && seed.userUid != "guest_user" && ord.userId == seed.userUid)
+    }
+    val aggregated = seed.copy(
+      ordersCount = maxOf(seed.ordersCount, orders.size),
+      totalSpent = maxOf(seed.totalSpent, orders.sumOf { it.total }),
+      lastOrderAt = maxOf(seed.lastOrderAt, orders.maxOfOrNull { it.createdAt } ?: 0L)
+    )
+    client.upsertCustomerProfile(aggregated)
+  }
+
+  companion object {
+    fun aggregateCustomerProfiles(
+      users: List<UserEntity>,
+      addresses: List<SavedAddressEntity>,
+      orders: List<CustomerOrder>,
+      remoteProfiles: List<CustomerProfileSummary>
+    ): List<CustomerProfileSummary> {
+      val map = LinkedHashMap<String, CustomerProfileSummary>()
+
+      fun keyFor(email: String, uid: String, phone: String): String {
+        val e = email.trim().lowercase(Locale.ROOT)
+        if (e.isNotBlank() && e != "guest@arshadcollection.store") return "email:$e"
+        val u = uid.trim()
+        if (u.isNotBlank() && u != "guest_user") return "uid:$u"
+        val p = phone.trim()
+        if (p.isNotBlank()) return "phone:$p"
+        return ""
+      }
+
+      fun mergeInto(incoming: CustomerProfileSummary) {
+        if (incoming.email.equals("info@arshadcollection.store", ignoreCase = true)) return
+        val key = keyFor(incoming.email, incoming.userUid, incoming.phone)
+        if (key.isBlank()) return
+        val prev = map[key]
+        map[key] = if (prev == null) {
+          incoming
+        } else {
+          prev.copy(
+            userUid = prev.userUid.ifBlank { incoming.userUid },
+            username = incoming.username.ifBlank { prev.username },
+            email = incoming.email.ifBlank { prev.email },
+            phone = incoming.phone.ifBlank { prev.phone },
+            city = incoming.city.ifBlank { prev.city },
+            area = incoming.area.ifBlank { prev.area },
+            address = incoming.address.ifBlank { prev.address },
+            ordersCount = maxOf(prev.ordersCount, incoming.ordersCount),
+            totalSpent = maxOf(prev.totalSpent, incoming.totalSpent),
+            lastOrderAt = maxOf(prev.lastOrderAt, incoming.lastOrderAt),
+            createdAt = minOf(
+              if (prev.createdAt > 0L) prev.createdAt else Long.MAX_VALUE,
+              if (incoming.createdAt > 0L) incoming.createdAt else Long.MAX_VALUE
+            ).let { if (it == Long.MAX_VALUE) 0L else it }
+          )
+        }
+      }
+
+      remoteProfiles.forEach { mergeInto(it) }
+      users.filter { !it.role.equals("admin", ignoreCase = true) }.forEach { u ->
+        mergeInto(
+          CustomerProfileSummary(
+            userUid = u.uid,
+            username = u.username,
+            email = u.email,
+            createdAt = u.createdAt
+          )
+        )
+      }
+      addresses.forEach { a ->
+        mergeInto(
+          CustomerProfileSummary(
+            userUid = a.userUid,
+            username = a.fullName,
+            email = a.email,
+            phone = a.phone,
+            city = a.city,
+            area = a.area,
+            address = a.address,
+            createdAt = a.updatedAt
+          )
+        )
+      }
+      orders.groupBy { keyFor(it.email, it.userId, it.phone) }.forEach { (k, grp) ->
+        if (k.isBlank()) return@forEach
+        val latest = grp.maxByOrNull { it.createdAt } ?: return@forEach
+        val prev = map[k]
+        val computedCount = maxOf(prev?.ordersCount ?: 0, grp.size)
+        val computedSpent = maxOf(prev?.totalSpent ?: 0.0, grp.sumOf { it.total })
+        val lastOrder = maxOf(prev?.lastOrderAt ?: 0L, latest.createdAt)
+        mergeInto(
+          CustomerProfileSummary(
+            userUid = latest.userId.takeIf { it != "guest_user" }.orEmpty(),
+            username = prev?.username?.ifBlank { latest.customerName } ?: latest.customerName,
+            email = prev?.email?.ifBlank { latest.email } ?: latest.email,
+            phone = prev?.phone?.ifBlank { latest.phone } ?: latest.phone,
+            city = prev?.city?.ifBlank { latest.city } ?: latest.city,
+            area = prev?.area?.ifBlank { latest.area } ?: latest.area,
+            address = prev?.address?.ifBlank { latest.shippingAddress } ?: latest.shippingAddress,
+            ordersCount = computedCount,
+            totalSpent = computedSpent,
+            lastOrderAt = lastOrder,
+            createdAt = prev?.createdAt ?: grp.minOf { it.createdAt }
+          )
+        )
+      }
+
+      return map.values.sortedWith(
+        compareByDescending<CustomerProfileSummary> { it.lastOrderAt }
+          .thenByDescending { it.totalSpent }
+          .thenByDescending { it.createdAt }
+      )
+    }
   }
 
   // --- Password Management ---
@@ -2076,6 +3662,151 @@ class ArshadRepository(
       }
     }
     return addedCount
+  }
+
+  // --- Spin & Win Feature ---
+
+  suspend fun fetchSpinStatus(): Result<SpinStatus> {
+    val client = supabaseClient
+      ?: return Result.failure(IllegalStateException("Supabase is not configured."))
+    return client.fetchSpinStatus()
+  }
+
+  suspend fun spinWheel(): Result<SpinWheelResult> {
+    val client = supabaseClient
+      ?: return Result.failure(SpinRpcException("NETWORK", SpinErrorMapper.mapSpinError("NETWORK")))
+    return client.spinWheel()
+  }
+
+  suspend fun validateSpinCoupon(
+    code: String,
+    subtotal: Double,
+    shipping: Double
+  ): Result<SpinCouponValidation> {
+    val client = supabaseClient
+      ?: return Result.failure(SpinRpcException("NETWORK", SpinErrorMapper.mapCouponError("NETWORK")))
+    return client.validateSpinCoupon(code = code, subtotal = subtotal, shipping = shipping)
+  }
+
+  suspend fun redeemSpinCoupon(
+    code: String,
+    orderNumber: String
+  ): Result<Unit> {
+    val client = supabaseClient
+      ?: return Result.failure(IllegalStateException("Supabase is not configured."))
+    val remoteIdOrNumber = remoteSavedOrderIds[orderNumber] ?: orderNumber
+    return client.redeemSpinCoupon(code = code, orderId = remoteIdOrNumber)
+  }
+
+  // --- Flash Sale Management (Firebase Firestore + Room Cache) ---
+
+  suspend fun saveFlashSale(sale: FlashSale, actingUser: User?): Result<FlashSale> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    if (sale.title.isBlank()) {
+      return Result.failure(IllegalArgumentException("Please enter a Flash Sale title."))
+    }
+    if (sale.endTimeMs <= sale.startTimeMs) {
+      return Result.failure(IllegalArgumentException("End date & time must be after Start date & time."))
+    }
+    if (sale.items.isEmpty()) {
+      return Result.failure(IllegalArgumentException("Select at least one product for the Flash Sale."))
+    }
+    val nowMs = System.currentTimeMillis()
+    val assignedRemoteId = sale.remoteId.ifBlank { UUID.randomUUID().toString() }
+    val normalizedItems = sale.items.map { item ->
+      val pct = if (item.discountPercent > 0) item.discountPercent else FlashSaleCalculator.computeDiscountPercent(item.originalPrice, item.salePrice)
+      val supaId = item.productSupabaseId.ifBlank {
+        productDao.getProductById(item.productId)?.supabaseId.orEmpty()
+      }
+      item.copy(discountPercent = pct, productSupabaseId = supaId)
+    }
+    var prepared = sale.copy(
+      remoteId = assignedRemoteId,
+      title = sale.title.trim(),
+      items = normalizedItems,
+      createdAt = if (sale.id == 0L) nowMs else sale.createdAt,
+      updatedAt = nowMs
+    )
+
+    if (isFirebaseCloudActive()) {
+      val remoteRes = firebaseDataSource!!.upsertFlashSale(prepared)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to sync Flash Sale to Firebase Firestore"))
+      }
+      remoteRes.getOrNull()?.let { synced ->
+        prepared = prepared.copy(remoteId = synced.remoteId.ifBlank { assignedRemoteId })
+      }
+    }
+
+    val existingByRemote = flashSaleDao.getFlashSaleByRemoteId(prepared.remoteId)
+    val rowId = when {
+      prepared.id > 0L -> {
+        flashSaleDao.updateFlashSale(toFlashSaleEntity(prepared))
+        prepared.id
+      }
+      existingByRemote != null -> {
+        flashSaleDao.updateFlashSale(toFlashSaleEntity(prepared.copy(id = existingByRemote.id)))
+        existingByRemote.id
+      }
+      else -> {
+        flashSaleDao.insertFlashSale(toFlashSaleEntity(prepared))
+      }
+    }
+
+    val persisted = prepared.copy(id = rowId)
+    flashSaleEvaluationMs.value = System.currentTimeMillis()
+    return Result.success(persisted)
+  }
+
+  suspend fun toggleFlashSaleActive(
+    sale: FlashSale,
+    isActive: Boolean,
+    actingUser: User?
+  ): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    val nowMs = System.currentTimeMillis()
+    val assignedRemoteId = sale.remoteId.ifBlank { UUID.randomUUID().toString() }
+    val updated = sale.copy(
+      remoteId = assignedRemoteId,
+      isManuallyActive = isActive,
+      updatedAt = nowMs
+    )
+    if (isFirebaseCloudActive()) {
+      val remoteRes = if (sale.remoteId.isBlank()) {
+        firebaseDataSource!!.upsertFlashSale(updated).map { Unit }
+      } else {
+        firebaseDataSource!!.toggleFlashSaleActive(assignedRemoteId, isActive)
+      }
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to update Flash Sale in Firebase Firestore"))
+      }
+    }
+    if (sale.remoteId.isBlank()) {
+      flashSaleDao.updateFlashSale(toFlashSaleEntity(updated))
+    } else {
+      flashSaleDao.updateManualActive(sale.id, isActive, nowMs)
+    }
+    flashSaleEvaluationMs.value = nowMs
+    return Result.success(Unit)
+  }
+
+  suspend fun deleteFlashSale(sale: FlashSale, actingUser: User?): Result<Unit> {
+    if (actingUser?.role?.equals("admin", ignoreCase = true) != true) {
+      return Result.failure(SecurityException("Unauthorized: Admin privileges required."))
+    }
+    if (isFirebaseCloudActive() && sale.remoteId.isNotBlank()) {
+      val remoteRes = firebaseDataSource!!.deleteFlashSale(sale.remoteId)
+      if (remoteRes.isFailure) {
+        return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to delete Flash Sale from Firebase Firestore"))
+      }
+    }
+    flashSaleDao.deleteFlashSaleById(sale.id)
+    flashSaleEvaluationMs.value = System.currentTimeMillis()
+    return Result.success(Unit)
   }
 }
 

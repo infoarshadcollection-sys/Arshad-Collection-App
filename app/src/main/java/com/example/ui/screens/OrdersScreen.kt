@@ -24,13 +24,14 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.CustomerOrder
 import com.example.data.model.OrderStatus
 import android.widget.Toast
+import com.example.ui.components.OrderInvoiceDialog
 import com.example.ui.components.ProfessionalOrderTracker
 import com.example.ui.components.ArshadBrandLogo
 import com.example.ui.components.EmptyStateView
-import com.example.ui.components.OrderStatusTimeline
 import com.example.ui.components.ReturnExchangePolicyDialog
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ShopViewModel
+import com.example.util.CourierTrackingUtils
 import com.example.util.CurrencyFormatter
 import com.example.util.WhatsAppHelper
 import java.text.SimpleDateFormat
@@ -60,11 +61,6 @@ fun OrdersScreen(
     }
   }
 
-  var trackOrderIdInput by remember { mutableStateOf("") }
-  var trackPhoneInput by remember { mutableStateOf("") }
-  var trackLookupError by remember { mutableStateOf<String?>(null) }
-  var isSearchingTracking by remember { mutableStateOf(false) }
-
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
@@ -72,116 +68,23 @@ fun OrdersScreen(
     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 90.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp)
   ) {
-    // 1. Live Order ID & Phone Tracking Lookup Box (Requirement 4)
-    item {
-      Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = BlackCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
-        shape = RoundedCornerShape(12.dp)
-      ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Icon(Icons.Default.ShareLocation, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(20.dp))
-              Text("Track Any Order Live", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            }
-            Surface(
-              color = GoldPrimary.copy(alpha = 0.15f),
-              shape = RoundedCornerShape(4.dp)
-            ) {
-              Text("TCS • Leopards • PakPost", color = GoldPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-            }
-          }
-
-          Text(
-            "Track package timeline and checkpoints using your Order ID (e.g. AC-ORD-9021) and contact phone number.",
-            color = TextSecondaryDark,
-            fontSize = 11.sp
-          )
-
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-          ) {
-            OutlinedTextField(
-              value = trackOrderIdInput,
-              onValueChange = { trackOrderIdInput = it; trackLookupError = null },
-              label = { Text("Order ID *", fontSize = 11.sp) },
-              placeholder = { Text("e.g. AC-ORD-9021") },
-              singleLine = true,
-              modifier = Modifier.weight(1.1f)
-            )
-            OutlinedTextField(
-              value = trackPhoneInput,
-              onValueChange = { trackPhoneInput = it; trackLookupError = null },
-              label = { Text("Phone Number *", fontSize = 11.sp) },
-              placeholder = { Text("03001234567") },
-              singleLine = true,
-              modifier = Modifier.weight(1f)
-            )
-          }
-
-          if (trackLookupError != null) {
-            Text(trackLookupError!!, color = RedDiscount, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-          }
-
-          Button(
-            onClick = {
-              if (trackOrderIdInput.isBlank() || trackPhoneInput.isBlank()) {
-                trackLookupError = "Please enter both Order ID and Phone Number."
-                return@Button
-              }
-              isSearchingTracking = true
-              trackLookupError = null
-              viewModel.trackOrderByIdAndPhone(trackOrderIdInput.trim(), trackPhoneInput.trim()) { found ->
-                isSearchingTracking = false
-                if (found != null) {
-                  onOrderClick(found)
-                } else {
-                  trackLookupError = "No matching order found for ${trackOrderIdInput.trim()} and phone ${trackPhoneInput.trim()}."
-                }
-              }
-            },
-            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain),
-            modifier = Modifier.fillMaxWidth().height(40.dp),
-            shape = RoundedCornerShape(8.dp)
-          ) {
-            if (isSearchingTracking) {
-              CircularProgressIndicator(modifier = Modifier.size(16.dp), color = BlackMain, strokeWidth = 2.dp)
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("Searching Shipment...", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-            } else {
-              Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(15.dp))
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("Track Live Shipment Status", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-            }
-          }
-        }
-      }
-    }
-
     if (orders.isEmpty()) {
       item {
         EmptyStateView(
-          icon = Icons.Outlined.LocalShipping,
+          icon = Icons.Outlined.ShoppingBag,
           title = "No Past Orders on this Device",
-          subtitle = "Your placed orders with Cash on Delivery (COD) tracking will appear here.",
+          subtitle = "Your placed orders, courier details, and invoices will appear here.",
           actionText = "Shop Arshad Collection",
           onActionClick = onExploreProducts
         )
       }
     } else {
-      // 2. Search & Tracking Lookup Bar
+      // Search Orders Bar
       item {
         OutlinedTextField(
           value = orderSearchQuery,
           onValueChange = { orderSearchQuery = it },
-          placeholder = { Text("Search orders by ID, tracking #, item, or city", fontSize = 12.sp) },
+          placeholder = { Text("Search orders by Order ID, tracking ID, item, or city", fontSize = 12.sp) },
           leadingIcon = {
             Icon(Icons.Default.Search, contentDescription = null, tint = GoldPrimary)
           },
@@ -356,7 +259,7 @@ fun OrderHistoryCard(
           border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f))
         ) {
           Text(
-            text = "Cash on Delivery (COD)",
+            text = order.paymentMethod.ifBlank { "Cash on Delivery" },
             color = GoldPrimary,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
@@ -364,20 +267,35 @@ fun OrderHistoryCard(
           )
         }
 
-        if (order.trackingNumber.isNotBlank()) {
+        if (order.trackingNumber.isNotBlank() || order.courier.isNotBlank()) {
           Text(
-            text = "${order.courier.ifBlank { "TCS" }}: ${order.trackingNumber}",
-            color = TextSecondaryDark,
+            text = listOfNotNull(
+              order.courier.takeIf { it.isNotBlank() },
+              order.trackingNumber.takeIf { it.isNotBlank() }
+            ).joinToString(": "),
+            color = GoldLight,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium
           )
         } else {
           Text(
-            text = "Dispatch Pending",
+            text = "Courier Pending",
             color = TextMutedDark,
             fontSize = 10.sp
           )
         }
+      }
+
+      val cardTrackUrl = remember(order.trackingUrl) { CourierTrackingUtils.normalizeTrackingUrl(order.trackingUrl) }
+      if (CourierTrackingUtils.isValidTrackingUrl(cardTrackUrl)) {
+        val context = LocalContext.current
+        Text(
+          text = "Track on ${order.courier.ifBlank { "Courier Website" }} ↗",
+          color = GoldPrimary,
+          fontSize = 11.sp,
+          fontWeight = FontWeight.Bold,
+          modifier = Modifier.clickable { CourierTrackingUtils.openTrackingWebsite(context, cardTrackUrl) }
+        )
       }
 
       Text(
@@ -391,7 +309,7 @@ fun OrderHistoryCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Text("Track Details & Receipt", color = GoldPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text("View Order Details & Invoice", color = GoldPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Icon(imageVector = Icons.Default.ChevronRight, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
       }
     }
@@ -404,12 +322,21 @@ fun OrderDetailScreen(
   viewModel: ShopViewModel,
   onBackClick: () -> Unit
 ) {
-  val order = viewModel.selectedOrder.collectAsState().value
+  val selected by viewModel.selectedOrder.collectAsState()
+  val allOrders by viewModel.customerOrders.collectAsState()
+  val order = remember(selected, allOrders) {
+    selected?.let { s ->
+      allOrders.firstOrNull { it.id == s.id || it.orderNumber == s.orderNumber } ?: s
+    }
+  }
   val userReturnRequests by viewModel.userReturnRequests.collectAsState()
   val currentUser by viewModel.currentUser.collectAsState()
+  val firebaseAuthState by viewModel.firebaseAuthState.collectAsState()
+  val appSettings by viewModel.appSettings.collectAsState()
   val context = LocalContext.current
 
   var showReturnExchangeModal by remember { mutableStateOf(false) }
+  var showInvoiceModal by remember { mutableStateOf(false) }
 
   if (order == null) {
     Box(
@@ -468,10 +395,11 @@ fun OrderDetailScreen(
           }
 
           // WhatsApp Inquiry Button
+          val whatsappDisplay = appSettings.whatsappNumber.ifBlank { "03413399629" }
           Button(
             onClick = {
               val msg = WhatsAppHelper.createOrderInquiryMessage(order.orderNumber, order.total)
-              WhatsAppHelper.openWhatsApp(context, msg)
+              WhatsAppHelper.openWhatsApp(context, msg, whatsappDisplay)
             },
             modifier = Modifier
               .fillMaxWidth()
@@ -484,7 +412,7 @@ fun OrderDetailScreen(
           ) {
             Icon(imageVector = Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Inquire on WhatsApp (03413399629)", fontWeight = FontWeight.Bold)
+            Text("Inquire on WhatsApp ($whatsappDisplay)", fontWeight = FontWeight.Bold)
           }
         }
       }
@@ -498,57 +426,7 @@ fun OrderDetailScreen(
       contentPadding = PaddingValues(16.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-      // 0. Unique Tracking Link Card (Requirement 4)
-      item {
-        val uniqueTrackingUrl = "https://arshadcollection.store/track/${order.orderNumber}?phone=${order.phone}"
-        Card(
-          modifier = Modifier.fillMaxWidth(),
-          colors = CardDefaults.cardColors(containerColor = BlackCard),
-          border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f)),
-          shape = RoundedCornerShape(12.dp)
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Default.Link, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(14.dp))
-                Text("Unique Customer Tracking Page", color = GoldPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-              }
-              Text(uniqueTrackingUrl, color = TextSecondaryDark, fontSize = 10.sp, maxLines = 1)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-              IconButton(
-                onClick = {
-                  val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                  cm.setPrimaryClip(android.content.ClipData.newPlainText("Tracking Link", uniqueTrackingUrl))
-                  Toast.makeText(context, "Tracking link copied to clipboard!", Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.size(32.dp).background(BlackSurfaceVariant, CircleShape)
-              ) {
-                Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = GoldPrimary, modifier = Modifier.size(16.dp))
-              }
-              IconButton(
-                onClick = {
-                  val sendIntent = android.content.Intent().apply {
-                    action = android.content.Intent.ACTION_SEND
-                    putExtra(android.content.Intent.EXTRA_TEXT, "Track your Arshad Collection order #${order.orderNumber} live: $uniqueTrackingUrl")
-                    type = "text/plain"
-                  }
-                  context.startActivity(android.content.Intent.createChooser(sendIntent, "Share Order Tracking"))
-                },
-                modifier = Modifier.size(32.dp).background(BlackSurfaceVariant, CircleShape)
-              ) {
-                Icon(Icons.Default.Share, contentDescription = "Share", tint = GoldLight, modifier = Modifier.size(16.dp))
-              }
-            }
-          }
-        }
-      }
-
-      // 1. Professional Order Tracker Card (Live Carrier Timeline, Tracking ID & Quick Actions)
+      // 1. Order Status, Manual Courier Details, Tracking Website Link & Invoice Actions
       item {
         ProfessionalOrderTracker(
           order = order,
@@ -565,6 +443,9 @@ fun OrderDetailScreen(
           },
           onDownloadInvoiceClick = {
             viewModel.generateAndShareInvoice(context, order)
+          },
+          onViewInvoiceClick = {
+            showInvoiceModal = true
           }
         )
       }
@@ -583,8 +464,8 @@ fun OrderDetailScreen(
           ) {
             Text("Delivery & Payment Information", color = GoldPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
             Divider(color = BlackDivider)
-            SummaryRow("Payment Method", "Cash on Delivery (COD)", valueColor = GoldPrimary)
-            SummaryRow("Payment Status", order.paymentStatus)
+            SummaryRow("Payment Method", order.paymentMethod.ifBlank { "Cash on Delivery" }, valueColor = GoldPrimary)
+            SummaryRow("Payment Status", order.paymentStatus.ifBlank { "Pending" })
             SummaryRow("Recipient", order.customerName)
             SummaryRow("Contact Phone", order.phone)
             SummaryRow("City", order.city)
@@ -638,7 +519,7 @@ fun OrderDetailScreen(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
-              Text("Total Payable (COD)", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+              Text("Total Payable (${order.paymentMethod.ifBlank { "COD" }})", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
               Text(CurrencyFormatter.format(order.total), color = GoldPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
             }
           }
@@ -655,8 +536,10 @@ fun OrderDetailScreen(
       customerDefaultName = order.customerName,
       customerDefaultPhone = order.phone,
       customerDefaultEmail = order.email.ifBlank { currentUser?.email ?: "" },
+      firebaseAuthState = firebaseAuthState,
+      onFirebaseAuthCompleted = { viewModel.onFirebaseGoogleAuthCompleted() },
       onDismiss = { showReturnExchangeModal = false },
-      onSubmitRequest = { orderNo, name, phone, email, type, reason, details ->
+      onSubmitRequest = { orderNo, name, phone, email, type, reason, details, onSuccess, onError ->
         viewModel.submitReturnExchangeRequest(
           orderNumber = orderNo,
           customerName = name,
@@ -664,9 +547,19 @@ fun OrderDetailScreen(
           customerEmail = email,
           requestType = type,
           reason = reason,
-          details = details
+          details = details,
+          onSuccess = onSuccess,
+          onError = onError
         )
       }
+    )
+  }
+
+  // Interactive Invoice Modal (Order ID, Courier Name, Tracking ID & Clickable Tracking URL)
+  if (showInvoiceModal) {
+    OrderInvoiceDialog(
+      order = order,
+      onDismiss = { showInvoiceModal = false }
     )
   }
 }

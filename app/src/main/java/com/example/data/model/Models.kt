@@ -155,7 +155,8 @@ data class CustomerOrder(
   val paymentStatus: String = "Pending",
   val orderStatus: OrderStatus = OrderStatus.PENDING,
   val trackingNumber: String = "",
-  val courier: String = "TCS Express",
+  val courier: String = "",
+  val trackingUrl: String = "",
   val notes: String = "",
   val currentLocation: String = "",
   val nextDestination: String = "",
@@ -169,6 +170,7 @@ data class CustomerOrder(
 
 data class ReturnExchangeRequest(
   val id: Long = 0,
+  val remoteId: String = "",
   val orderNumber: String,
   val customerName: String,
   val customerPhone: String,
@@ -183,6 +185,7 @@ data class ReturnExchangeRequest(
 
 data class AccountDeletionRequest(
   val id: Long = 0,
+  val remoteId: String = "",
   val userId: String,
   val userEmail: String,
   val username: String,
@@ -196,6 +199,7 @@ data class AccountDeletionRequest(
 
 data class Review(
   val id: Long = 0,
+  val remoteId: String = "",
   val productId: Long,
   val customerName: String,
   val rating: Float,
@@ -222,16 +226,21 @@ data class Coupon(
 
 data class HomeBanner(
   val id: Long = 0,
+  val remoteId: String = "",
   val title: String,
   val subtitle: String,
   val buttonText: String,
   val targetCategory: String,
   val imageResName: String,
-  val isActive: Boolean = true
+  val sortOrder: Int = 0,
+  val isActive: Boolean = true,
+  val updatedAt: Long = 0L
 )
 
 data class NotificationItem(
   val id: Long = 0,
+  val remoteId: String = "",
+  val dedupKey: String = "",
   val title: String,
   val message: String,
   val type: String = "PROMO", // ORDER, PROMO, SYSTEM, NEW_PRODUCT, PRODUCT_UPDATE, ANNOUNCEMENT
@@ -248,13 +257,102 @@ data class AppSettings(
   val currencySymbol: String = "PKR",
   val defaultDeliveryFee: Double = 200.0,
   val freeDeliveryThreshold: Double = 3000.0,
+  val isFreeDeliveryEnabled: Boolean = true,
+  val freeDeliveryProgressMessage: String = DeliveryCalculator.DEFAULT_PROGRESS_MESSAGE,
+  val freeDeliveryUnlockedMessage: String = DeliveryCalculator.DEFAULT_UNLOCKED_MESSAGE,
   val isMaintenanceMode: Boolean = false,
   val aboutText: String = "Arshad Collection is a premier online retail enterprise based in Mithi, Tharparkar, Sindh, Pakistan, founded by Arshad Ahmed. Built on the core values of Style • Quality • Trust, we deliver premium Men's and Women's Eastern apparel, luxury home textiles, authentic Multani cultural handicrafts, and crockery to households across Pakistan.",
   val tagline: String = "Style • Quality • Trust",
   val ownerName: String = "Arshad Ahmed",
   val storeLocation: String = "Mithi, Tharparkar, Sindh, Pakistan",
-  val websiteUrl: String = "https://www.arshadcollection.store"
+  val websiteUrl: String = "https://www.arshadcollection.store",
+  val isCodEnabled: Boolean = true,
+  val isBankTransferEnabled: Boolean = true,
+  val isJazzCashEnabled: Boolean = true,
+  val isEasyPaisaEnabled: Boolean = true,
+  val bankName: String = "Meezan Bank / HBL / UBL",
+  val bankAccountTitle: String = "Arshad Collection",
+  val bankAccountNumber: String = "",
+  val bankIban: String = "",
+  val jazzCashNumber: String = "0341-3399629",
+  val jazzCashAccountTitle: String = "Arshad Collection",
+  val easyPaisaNumber: String = "0341-3399629",
+  val easyPaisaAccountTitle: String = "Arshad Collection",
+  val paymentInstructions: String = "WhatsApp payment screenshot for instant verification.",
+  val updatedAt: Long = 0L
 )
+
+object DeliveryCalculator {
+  const val DEFAULT_PROGRESS_MESSAGE = "Add {amount} more for FREE Delivery."
+  const val DEFAULT_UNLOCKED_MESSAGE = "Congratulations! You have unlocked FREE Delivery!"
+
+  fun isFreeDeliveryUnlocked(subtotal: Double, settings: AppSettings): Boolean {
+    if (!settings.isFreeDeliveryEnabled) return false
+    if (subtotal <= 0.0) return false
+    val threshold = settings.freeDeliveryThreshold.coerceAtLeast(0.0)
+    return subtotal >= threshold
+  }
+
+  fun computeBaseDeliveryFee(subtotal: Double, settings: AppSettings): Double {
+    if (subtotal <= 0.0) return 0.0
+    if (isFreeDeliveryUnlocked(subtotal, settings)) return 0.0
+    return settings.defaultDeliveryFee.coerceAtLeast(0.0)
+  }
+
+  fun computeEffectiveDeliveryFee(
+    subtotal: Double,
+    settings: AppSettings,
+    hasFreeDeliveryCoupon: Boolean = false,
+    couponShippingDiscount: Double = 0.0
+  ): Double {
+    val base = computeBaseDeliveryFee(subtotal, settings)
+    return if (hasFreeDeliveryCoupon) {
+      maxOf(0.0, base - maxOf(couponShippingDiscount, base))
+    } else {
+      base
+    }
+  }
+
+  fun amountRemainingForFreeDelivery(subtotal: Double, settings: AppSettings): Double {
+    if (!settings.isFreeDeliveryEnabled) return 0.0
+    val threshold = settings.freeDeliveryThreshold.coerceAtLeast(0.0)
+    return maxOf(0.0, threshold - maxOf(0.0, subtotal))
+  }
+
+  fun progressFraction(subtotal: Double, settings: AppSettings): Float {
+    if (!settings.isFreeDeliveryEnabled || subtotal <= 0.0) return 0f
+    val threshold = settings.freeDeliveryThreshold
+    if (threshold <= 0.0) return 1f
+    return (subtotal / threshold).toFloat().coerceIn(0f, 1f)
+  }
+
+  fun formatProgressMessage(
+    subtotal: Double,
+    settings: AppSettings,
+    currencyFormatter: (Double) -> String = { amount ->
+      val nf = java.text.NumberFormat.getNumberInstance(java.util.Locale.US)
+      nf.maximumFractionDigits = 0
+      nf.minimumFractionDigits = 0
+      "Rs. ${nf.format(amount)}"
+    }
+  ): String {
+    if (!settings.isFreeDeliveryEnabled) return ""
+    if (isFreeDeliveryUnlocked(subtotal, settings)) {
+      return settings.freeDeliveryUnlockedMessage.ifBlank { DEFAULT_UNLOCKED_MESSAGE }
+    }
+    val remaining = amountRemainingForFreeDelivery(subtotal, settings)
+    val formattedRemaining = currencyFormatter(remaining)
+    val formattedThreshold = currencyFormatter(settings.freeDeliveryThreshold.coerceAtLeast(0.0))
+    val template = settings.freeDeliveryProgressMessage.ifBlank { DEFAULT_PROGRESS_MESSAGE }
+    return when {
+      template.contains("{amount}") ->
+        template.replace("{amount}", formattedRemaining).replace("{threshold}", formattedThreshold)
+      template.contains("{remaining}") ->
+        template.replace("{remaining}", formattedRemaining).replace("{threshold}", formattedThreshold)
+      else -> "$template ($formattedRemaining remaining)"
+    }
+  }
+}
 
 data class User(
   val id: Long = 0,
@@ -304,6 +402,21 @@ data class LoyaltyAccount(
   val referralCode: String = "",
   val totalSavedPkr: Double = 350.0,
   val referralCount: Int = 2
+)
+
+data class CustomerProfileSummary(
+  val userUid: String = "",
+  val username: String = "",
+  val email: String = "",
+  val phone: String = "",
+  val city: String = "",
+  val area: String = "",
+  val address: String = "",
+  val ordersCount: Int = 0,
+  val totalSpent: Double = 0.0,
+  val lastOrderAt: Long = 0L,
+  val createdAt: Long = System.currentTimeMillis(),
+  val updatedAt: Long = System.currentTimeMillis()
 )
 
 

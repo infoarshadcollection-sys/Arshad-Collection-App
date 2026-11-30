@@ -50,7 +50,8 @@ fun HomeScreen(
   val allProducts by viewModel.allProducts.collectAsState()
   val categories by viewModel.categories.collectAsState()
   val banners by viewModel.banners.collectAsState()
-  val flashSaleProducts by viewModel.flashSaleProducts.collectAsState()
+  val homepageFlashSaleState by viewModel.homepageFlashSaleState.collectAsState()
+  val flashSaleProducts = homepageFlashSaleState.products
   val featuredProducts by viewModel.featuredProducts.collectAsState()
   val bestSellers by viewModel.bestSellers.collectAsState()
   val newArrivals by viewModel.newArrivals.collectAsState()
@@ -61,9 +62,9 @@ fun HomeScreen(
   val wishlistedIds = remember(wishlistItems) { wishlistItems.map { it.product.id }.toSet() }
 
   // Format flash sale countdown
-  val hours = flashSaleSeconds / 3600
-  val minutes = (flashSaleSeconds % 3600) / 60
-  val seconds = flashSaleSeconds % 60
+  val hours = (flashSaleSeconds / 3600).coerceAtLeast(0)
+  val minutes = ((flashSaleSeconds % 3600) / 60).coerceAtLeast(0)
+  val seconds = (flashSaleSeconds % 60).coerceAtLeast(0)
 
   LazyColumn(
     modifier = Modifier
@@ -301,10 +302,13 @@ fun HomeScreen(
                 modifier = Modifier.size(20.dp)
               )
               Text(
-                text = "Flash Sale",
+                text = homepageFlashSaleState.title.ifBlank { "Flash Sale" },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = Color.White
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 150.dp)
               )
 
               // Timer badges

@@ -49,11 +49,12 @@ fun SplashScreen(
     animationSpec = tween(durationMillis = 1000),
     label = "alpha"
   )
+  val currentOnSplashFinished by rememberUpdatedState(onSplashFinished)
 
   LaunchedEffect(Unit) {
     startAnimation = true
     delay(2400)
-    onSplashFinished()
+    currentOnSplashFinished()
   }
 
   Box(

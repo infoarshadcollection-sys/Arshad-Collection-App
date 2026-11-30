@@ -25,8 +25,10 @@ import com.example.data.model.CustomerOrder
 import com.example.ui.components.ArshadBrandLogo
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ShopViewModel
+import com.example.util.AdMobInterstitialManager
 import com.example.util.CurrencyFormatter
 import com.example.util.WhatsAppHelper
+import com.example.util.findActivity
 
 @Composable
 fun OrderConfirmationScreen(
@@ -35,6 +37,7 @@ fun OrderConfirmationScreen(
   onViewOrders: () -> Unit
 ) {
   val order = viewModel.lastPlacedOrder.collectAsState().value
+  val spinRedeemWarning by viewModel.spinRedeemWarningMessage.collectAsState()
   val context = LocalContext.current
 
   if (order == null) {
@@ -49,6 +52,18 @@ fun OrderConfirmationScreen(
       }
     }
     return
+  }
+
+  // Show full-screen interstitial ONLY after the order is saved and confirmation screen is active.
+  // If not loaded or frequency-capped, returns immediately leaving user on the confirmation receipt.
+  LaunchedEffect(order.orderNumber) {
+    val activity = context.findActivity()
+    if (activity != null) {
+      AdMobInterstitialManager.showAfterOrderPlaced(
+        activity = activity,
+        orderNumber = order.orderNumber
+      )
+    }
   }
 
   LazyColumn(
@@ -101,6 +116,44 @@ fun OrderConfirmationScreen(
       }
     }
 
+    if (!spinRedeemWarning.isNullOrBlank()) {
+      item {
+        Surface(
+          color = OrangeWarning.copy(alpha = 0.14f),
+          shape = RoundedCornerShape(12.dp),
+          border = androidx.compose.foundation.BorderStroke(1.dp, OrangeWarning),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            Icon(
+              imageVector = Icons.Default.Warning,
+              contentDescription = "Coupon Notice",
+              tint = OrangeWarning,
+              modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = spinRedeemWarning ?: "",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+              )
+              Text(
+                text = "Support: 0341-3399629 • info@arshadcollection.store",
+                color = GoldPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+              )
+            }
+          }
+        }
+      }
+    }
+
     // 2. Receipt Card
     item {
       Card(
@@ -143,7 +196,9 @@ fun OrderConfirmationScreen(
           }
           SummaryRow("Shipping City", order.city)
           SummaryRow("Delivery Address", order.shippingAddress)
-          SummaryRow("Tracking Number", order.trackingNumber, valueColor = GoldWarm)
+          if (order.trackingNumber.isNotBlank()) {
+            SummaryRow("Tracking ID", order.trackingNumber, valueColor = GoldWarm)
+          }
           SummaryRow("Payment Method", order.paymentMethod)
 
           Divider(color = BlackDivider)
@@ -253,7 +308,7 @@ fun OrderConfirmationScreen(
           border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary),
           colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldPrimary)
         ) {
-          Text("Track Order", fontWeight = FontWeight.Bold)
+          Text("Order Details", fontWeight = FontWeight.Bold)
         }
 
         Button(
