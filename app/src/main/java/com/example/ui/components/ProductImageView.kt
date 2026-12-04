@@ -14,23 +14,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
-import com.example.ui.theme.BlackCardBorder
-import com.example.ui.theme.BlackMain
-import com.example.ui.theme.BlackSurface
-import com.example.ui.theme.BlackSurfaceVariant
 import com.example.ui.theme.GoldPrimary
+import com.example.ui.theme.LightGoldTint
+import com.example.ui.theme.LightSurfaceVariant
 
 @Composable
 fun ProductImageView(
   imageSource: String,
   contentDescription: String?,
   modifier: Modifier = Modifier,
-  contentScale: ContentScale = ContentScale.Crop
+  contentScale: ContentScale = ContentScale.Crop,
+  fallbackIcon: ImageVector = Icons.Default.ShoppingBag
 ) {
   val context = LocalContext.current
   val trimmed = imageSource.trim()
@@ -51,7 +51,7 @@ fun ProductImageView(
         Box(
           modifier = Modifier
             .fillMaxSize()
-            .background(BlackSurfaceVariant),
+            .background(LightSurfaceVariant),
           contentAlignment = Alignment.Center
         ) {
           CircularProgressIndicator(
@@ -67,16 +67,16 @@ fun ProductImageView(
             .fillMaxSize()
             .background(
               Brush.verticalGradient(
-                listOf(BlackSurfaceVariant, BlackMain)
+                listOf(LightSurfaceVariant, LightGoldTint)
               )
             ),
           contentAlignment = Alignment.Center
         ) {
           Icon(
-            imageVector = Icons.Default.ShoppingBag,
+            imageVector = fallbackIcon,
             contentDescription = null,
-            tint = GoldPrimary.copy(alpha = 0.4f),
-            modifier = Modifier.size(36.dp)
+            tint = GoldPrimary.copy(alpha = 0.7f),
+            modifier = Modifier.size(34.dp)
           )
         }
       }
@@ -100,16 +100,16 @@ fun ProductImageView(
         modifier = modifier
           .background(
             Brush.verticalGradient(
-              listOf(BlackSurfaceVariant, BlackMain)
+              listOf(LightSurfaceVariant, LightGoldTint)
             )
           ),
         contentAlignment = Alignment.Center
       ) {
         Icon(
-          imageVector = Icons.Default.ShoppingBag,
+          imageVector = fallbackIcon,
           contentDescription = null,
-          tint = GoldPrimary.copy(alpha = 0.4f),
-          modifier = Modifier.size(36.dp)
+          tint = GoldPrimary.copy(alpha = 0.7f),
+          modifier = Modifier.size(34.dp)
         )
       }
     }

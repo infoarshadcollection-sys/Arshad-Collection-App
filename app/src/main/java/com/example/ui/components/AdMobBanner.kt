@@ -21,7 +21,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.ui.theme.BlackMain
+import com.example.ui.theme.PureWhite
 import com.example.util.AdMobInterstitialManager
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
@@ -46,7 +46,7 @@ fun AdMobBanner(
     modifier = modifier
       .fillMaxWidth()
       .then(if (adFailed) Modifier.height(0.dp) else Modifier.wrapContentHeight())
-      .background(BlackMain)
+      .background(PureWhite)
       .testTag("admob_banner_ad"),
     contentAlignment = Alignment.Center
   ) {

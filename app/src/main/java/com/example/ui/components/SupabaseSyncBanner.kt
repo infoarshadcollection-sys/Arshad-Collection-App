@@ -45,12 +45,12 @@ fun SupabaseSyncBanner(
     when {
       !isConfigured -> {
         Surface(
-          color = BlackSurfaceVariant,
+          color = LightSurfaceVariant,
           shape = RoundedCornerShape(10.dp),
           modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .border(1.dp, GoldPrimary.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+            .border(1.dp, GoldPrimary.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
         ) {
           Row(
             modifier = Modifier
@@ -74,12 +74,12 @@ fun SupabaseSyncBanner(
                 Text(
                   text = "Offline Catalog Mode",
                   style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                  color = TextPrimaryDark
+                  color = PureBlack
                 )
                 Text(
-                  text = "Connect Supabase in Admin to enable live website sync.",
+                  text = "Live website sync will resume automatically once connected.",
                   style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                  color = TextSecondaryDark
+                  color = TextSecondaryLight
                 )
               }
             }
@@ -92,7 +92,7 @@ fun SupabaseSyncBanner(
                 Text(
                   text = "Setup",
                   style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                  color = GoldPrimary
+                  color = GoldDark
                 )
               }
             }
@@ -102,12 +102,12 @@ fun SupabaseSyncBanner(
 
       syncStatus is SupabaseSyncStatus.Syncing -> {
         Surface(
-          color = BlackSurfaceVariant,
+          color = LightGoldTint,
           shape = RoundedCornerShape(10.dp),
           modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .border(1.dp, GoldPrimary.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+            .border(1.dp, GoldPrimary.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
         ) {
           Row(
             modifier = Modifier
@@ -123,8 +123,8 @@ fun SupabaseSyncBanner(
             )
             Text(
               text = syncStatus.message,
-              style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-              color = GoldPrimary,
+              style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+              color = PureBlack,
               modifier = Modifier.weight(1f)
             )
           }
@@ -133,12 +133,12 @@ fun SupabaseSyncBanner(
 
       syncStatus is SupabaseSyncStatus.Error -> {
         Surface(
-          color = Color(0xFF2A1414),
+          color = Color(0xFFFEF2F2),
           shape = RoundedCornerShape(10.dp),
           modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .border(1.dp, RedDiscount.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+            .border(1.dp, RedDiscount.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
         ) {
           Row(
             modifier = Modifier
@@ -161,7 +161,7 @@ fun SupabaseSyncBanner(
               Text(
                 text = "Sync error: ${syncStatus.message}",
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                color = Color(0xFFFFB4AB),
+                color = Color(0xFF991B1B),
                 maxLines = 1
               )
             }
@@ -169,7 +169,7 @@ fun SupabaseSyncBanner(
             Button(
               onClick = onRefreshClick,
               colors = ButtonDefaults.buttonColors(
-                containerColor = RedDiscount.copy(alpha = 0.8f)
+                containerColor = RedDiscount
               ),
               contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
               shape = RoundedCornerShape(6.dp),
@@ -178,7 +178,7 @@ fun SupabaseSyncBanner(
               Text(
                 text = "Retry",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = Color.White
+                color = PureWhite
               )
             }
           }
@@ -199,8 +199,8 @@ fun SupabaseStatusChip(
   Row(
     modifier = modifier
       .clip(RoundedCornerShape(20.dp))
-      .background(BlackSurfaceVariant)
-      .border(0.5.dp, BlackCardBorder, RoundedCornerShape(20.dp))
+      .background(PureWhite)
+      .border(1.dp, LightCardBorder, RoundedCornerShape(20.dp))
       .clickable { onRefreshClick() }
       .padding(horizontal = 10.dp, vertical = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -211,13 +211,13 @@ fun SupabaseStatusChip(
         Icon(
           imageVector = Icons.Default.CloudOff,
           contentDescription = null,
-          tint = TextSecondaryDark,
+          tint = TextSecondaryLight,
           modifier = Modifier.size(12.dp)
         )
         Text(
           text = "Offline Mode",
           style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-          color = TextSecondaryDark
+          color = TextSecondaryLight
         )
       }
       syncStatus is SupabaseSyncStatus.Syncing -> {
@@ -229,7 +229,7 @@ fun SupabaseStatusChip(
         Text(
           text = "Syncing...",
           style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-          color = GoldPrimary
+          color = GoldDark
         )
       }
       realtimeState is RealtimeConnectionState.Connected -> {
@@ -240,9 +240,9 @@ fun SupabaseStatusChip(
             .background(GreenStock)
         )
         Text(
-          text = "Supabase Live",
+          text = "Live Synced",
           style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-          color = GreenStock
+          color = Color(0xFF065F46)
         )
       }
       else -> {
@@ -253,9 +253,9 @@ fun SupabaseStatusChip(
           modifier = Modifier.size(12.dp)
         )
         Text(
-          text = "Supabase Synced",
-          style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-          color = GoldPrimary
+          text = "Store Synced",
+          style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+          color = PureBlack
         )
       }
     }
@@ -263,7 +263,7 @@ fun SupabaseStatusChip(
     Icon(
       imageVector = Icons.Default.Refresh,
       contentDescription = "Refresh",
-      tint = TextSecondaryDark,
+      tint = TextSecondaryLight,
       modifier = Modifier.size(12.dp)
     )
   }

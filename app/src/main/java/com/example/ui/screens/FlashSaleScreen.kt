@@ -50,7 +50,7 @@ fun FlashSaleScreen(
   val seconds = (flashSaleSeconds % 60).coerceAtLeast(0)
 
   Scaffold(
-    containerColor = MaterialTheme.colorScheme.background,
+    containerColor = PureWhite,
     topBar = {
       ArshadTopBar(
         title = flashState.title.ifBlank { "Flash Sale" },
@@ -84,20 +84,20 @@ fun FlashSaleScreen(
           )
           Text(
             text = "No Active Flash Sale Right Now",
-            color = Color.White,
+            color = PureBlack,
             fontWeight = FontWeight.Bold,
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center
           )
           Text(
             text = "Check back soon for limited-time luxury deals or browse our full catalog.",
-            color = TextSecondaryDark,
+            color = TextSecondaryLight,
             fontSize = 13.sp,
             textAlign = TextAlign.Center
           )
           Button(
             onClick = onBackClick,
-            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain),
+            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = PureBlack),
             shape = RoundedCornerShape(10.dp)
           ) {
             Text("Continue Shopping", fontWeight = FontWeight.Bold)
@@ -117,9 +117,9 @@ fun FlashSaleScreen(
       ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
           Surface(
-            color = BlackSurfaceVariant.copy(alpha = 0.7f),
+            color = LightGoldTint,
             shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
+            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f)),
             modifier = Modifier.fillMaxWidth()
           ) {
             Row(
@@ -137,19 +137,19 @@ fun FlashSaleScreen(
                 Icon(
                   imageVector = Icons.Default.FlashOn,
                   contentDescription = null,
-                  tint = GoldWarm,
+                  tint = GoldPrimary,
                   modifier = Modifier.size(22.dp)
                 )
                 Column {
                   Text(
                     text = flashState.title.ifBlank { "Flash Sale" },
-                    color = Color.White,
+                    color = PureBlack,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
                   )
                   Text(
                     text = "${flashState.products.size} limited-time offers",
-                    color = TextSecondaryDark,
+                    color = TextSecondaryLight,
                     fontSize = 11.sp
                   )
                 }

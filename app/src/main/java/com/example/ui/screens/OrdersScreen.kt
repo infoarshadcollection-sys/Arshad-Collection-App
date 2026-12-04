@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,13 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CustomerOrder
 import com.example.data.model.OrderStatus
-import android.widget.Toast
-import com.example.ui.components.OrderInvoiceDialog
 import com.example.ui.components.ProfessionalOrderTracker
 import com.example.ui.components.ArshadBrandLogo
 import com.example.ui.components.EmptyStateView
@@ -73,7 +74,7 @@ fun OrdersScreen(
         EmptyStateView(
           icon = Icons.Outlined.ShoppingBag,
           title = "No Past Orders on this Device",
-          subtitle = "Your placed orders, courier details, and invoices will appear here.",
+          subtitle = "Your placed orders and courier details will appear here.",
           actionText = "Shop Arshad Collection",
           onActionClick = onExploreProducts
         )
@@ -91,7 +92,7 @@ fun OrdersScreen(
           trailingIcon = {
             if (orderSearchQuery.isNotBlank()) {
               IconButton(onClick = { orderSearchQuery = "" }) {
-                Icon(Icons.Default.Clear, contentDescription = "Clear", tint = TextMutedDark)
+                Icon(Icons.Default.Clear, contentDescription = "Clear", tint = TextMutedLight)
               }
             }
           },
@@ -100,57 +101,113 @@ fun OrdersScreen(
           shape = RoundedCornerShape(10.dp),
           colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = GoldPrimary,
-            unfocusedBorderColor = BlackCardBorder,
-            focusedContainerColor = BlackCard,
-            unfocusedContainerColor = BlackCard
+            unfocusedBorderColor = LightCardBorder,
+            focusedContainerColor = PureWhite,
+            unfocusedContainerColor = PureWhite,
+            focusedTextColor = PureBlack,
+            unfocusedTextColor = PureBlack
           )
         )
       }
 
-      // 2. Filter Status Chips Row
+      // 2. Filter Status Chips Row (Horizontal scroll + single-line labels to prevent wrapping on narrow screens)
       item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
+        LazyRow(
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("orders_filter_row"),
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-          FilterChip(
-            selected = selectedStatusFilter == null,
-            onClick = { selectedStatusFilter = null },
-            label = { Text("All (${orders.size})", fontSize = 11.sp) },
-            colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = GoldPrimary,
-              selectedLabelColor = BlackMain
+          item {
+            FilterChip(
+              selected = selectedStatusFilter == null,
+              onClick = { selectedStatusFilter = null },
+              modifier = Modifier.testTag("order_filter_all"),
+              label = {
+                Text(
+                  text = "All (${orders.size})",
+                  fontSize = 11.sp,
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis
+                )
+              },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = GoldPrimary,
+                selectedLabelColor = PureBlack,
+                containerColor = LightSurfaceVariant,
+                labelColor = PureBlack
+              )
             )
-          )
-          FilterChip(
-            selected = selectedStatusFilter == OrderStatus.PENDING,
-            onClick = { selectedStatusFilter = if (selectedStatusFilter == OrderStatus.PENDING) null else OrderStatus.PENDING },
-            label = { Text("Pending", fontSize = 11.sp) },
-            colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = GoldPrimary,
-              selectedLabelColor = BlackMain
+          }
+          item {
+            FilterChip(
+              selected = selectedStatusFilter == OrderStatus.PENDING,
+              onClick = { selectedStatusFilter = if (selectedStatusFilter == OrderStatus.PENDING) null else OrderStatus.PENDING },
+              modifier = Modifier.testTag("order_filter_pending"),
+              label = {
+                Text(
+                  text = "Pending",
+                  fontSize = 11.sp,
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis
+                )
+              },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = GoldPrimary,
+                selectedLabelColor = PureBlack,
+                containerColor = LightSurfaceVariant,
+                labelColor = PureBlack
+              )
             )
-          )
-          FilterChip(
-            selected = selectedStatusFilter == OrderStatus.SHIPPED || selectedStatusFilter == OrderStatus.OUT_FOR_DELIVERY,
-            onClick = {
-              selectedStatusFilter = if (selectedStatusFilter == OrderStatus.SHIPPED) null else OrderStatus.SHIPPED
-            },
-            label = { Text("In Transit", fontSize = 11.sp) },
-            colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = GoldPrimary,
-              selectedLabelColor = BlackMain
+          }
+          item {
+            FilterChip(
+              selected = selectedStatusFilter == OrderStatus.SHIPPED || selectedStatusFilter == OrderStatus.OUT_FOR_DELIVERY,
+              onClick = {
+                selectedStatusFilter = if (selectedStatusFilter == OrderStatus.SHIPPED) null else OrderStatus.SHIPPED
+              },
+              modifier = Modifier.testTag("order_filter_in_transit"),
+              label = {
+                Text(
+                  text = "In Transit",
+                  fontSize = 11.sp,
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis
+                )
+              },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = GoldPrimary,
+                selectedLabelColor = PureBlack,
+                containerColor = LightSurfaceVariant,
+                labelColor = PureBlack
+              )
             )
-          )
-          FilterChip(
-            selected = selectedStatusFilter == OrderStatus.DELIVERED,
-            onClick = { selectedStatusFilter = if (selectedStatusFilter == OrderStatus.DELIVERED) null else OrderStatus.DELIVERED },
-            label = { Text("Delivered", fontSize = 11.sp) },
-            colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = GreenStock,
-              selectedLabelColor = Color.White
+          }
+          item {
+            FilterChip(
+              selected = selectedStatusFilter == OrderStatus.DELIVERED,
+              onClick = { selectedStatusFilter = if (selectedStatusFilter == OrderStatus.DELIVERED) null else OrderStatus.DELIVERED },
+              modifier = Modifier.testTag("order_filter_delivered"),
+              label = {
+                Text(
+                  text = "Delivered",
+                  fontSize = 11.sp,
+                  maxLines = 1,
+                  softWrap = false,
+                  overflow = TextOverflow.Ellipsis
+                )
+              },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = Color(0xFF059669),
+                selectedLabelColor = PureWhite,
+                containerColor = LightSurfaceVariant,
+                labelColor = PureBlack
+              )
             )
-          )
+          }
         }
       }
 
@@ -163,7 +220,7 @@ fun OrdersScreen(
               .padding(32.dp),
             contentAlignment = Alignment.Center
           ) {
-            Text("No matching orders found", color = TextSecondaryDark, fontSize = 13.sp)
+            Text("No matching orders found", color = TextSecondaryLight, fontSize = 13.sp)
           }
         }
       } else {
@@ -191,8 +248,8 @@ fun OrderHistoryCard(
       .fillMaxWidth()
       .clip(RoundedCornerShape(12.dp))
       .clickable { onClick() },
-    colors = CardDefaults.cardColors(containerColor = BlackCard),
-    border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder)
+    colors = CardDefaults.cardColors(containerColor = PureWhite),
+    border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder)
   ) {
     Column(
       modifier = Modifier.padding(14.dp),
@@ -204,28 +261,44 @@ fun OrderHistoryCard(
         verticalAlignment = Alignment.CenterVertically
       ) {
         Row(
+          modifier = Modifier
+            .weight(1f)
+            .padding(end = 8.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
           ArshadBrandLogo(size = 32)
           Column {
-            Text(order.orderNumber, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 14.sp)
-            Text(formattedDate, color = TextMutedDark, fontSize = 11.sp)
+            Text(
+              text = order.orderNumber,
+              fontWeight = FontWeight.Bold,
+              color = PureBlack,
+              fontSize = 14.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+            Text(
+              text = formattedDate,
+              color = TextMutedLight,
+              fontSize = 11.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
           }
         }
 
         // Status badge
         Surface(
           color = when (order.orderStatus) {
-            OrderStatus.DELIVERED -> GreenStock.copy(alpha = 0.2f)
-            OrderStatus.CANCELLED, OrderStatus.RETURNED -> RedDiscount.copy(alpha = 0.2f)
-            else -> GoldPrimary.copy(alpha = 0.2f)
+            OrderStatus.DELIVERED -> Color(0xFFECFDF5)
+            OrderStatus.CANCELLED, OrderStatus.RETURNED -> Color(0xFFFEF2F2)
+            else -> LightGoldTint
           },
           shape = RoundedCornerShape(6.dp),
           border = androidx.compose.foundation.BorderStroke(
             1.dp,
             when (order.orderStatus) {
-              OrderStatus.DELIVERED -> GreenStock
+              OrderStatus.DELIVERED -> Color(0xFF10B981)
               OrderStatus.CANCELLED, OrderStatus.RETURNED -> RedDiscount
               else -> GoldPrimary
             }
@@ -234,18 +307,20 @@ fun OrderHistoryCard(
           Text(
             text = order.orderStatus.displayName,
             color = when (order.orderStatus) {
-              OrderStatus.DELIVERED -> GreenStock
+              OrderStatus.DELIVERED -> Color(0xFF065F46)
               OrderStatus.CANCELLED, OrderStatus.RETURNED -> RedDiscount
-              else -> GoldPrimary
+              else -> GoldDark
             },
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
           )
         }
       }
 
-      Divider(color = BlackDivider)
+      HorizontalDivider(color = LightDivider)
 
       // COD & Real Tracking row
       Row(
@@ -254,13 +329,13 @@ fun OrderHistoryCard(
         verticalAlignment = Alignment.CenterVertically
       ) {
         Surface(
-          color = GoldPrimary.copy(alpha = 0.12f),
+          color = LightGoldTint,
           shape = RoundedCornerShape(4.dp),
-          border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f))
+          border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f))
         ) {
           Text(
             text = order.paymentMethod.ifBlank { "Cash on Delivery" },
-            color = GoldPrimary,
+            color = GoldDark,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -273,14 +348,14 @@ fun OrderHistoryCard(
               order.courier.takeIf { it.isNotBlank() },
               order.trackingNumber.takeIf { it.isNotBlank() }
             ).joinToString(": "),
-            color = GoldLight,
+            color = GoldDark,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium
           )
         } else {
           Text(
             text = "Courier Pending",
-            color = TextMutedDark,
+            color = TextMutedLight,
             fontSize = 10.sp
           )
         }
@@ -291,7 +366,7 @@ fun OrderHistoryCard(
         val context = LocalContext.current
         Text(
           text = "Track on ${order.courier.ifBlank { "Courier Website" }} ↗",
-          color = GoldPrimary,
+          color = GoldDark,
           fontSize = 11.sp,
           fontWeight = FontWeight.Bold,
           modifier = Modifier.clickable { CourierTrackingUtils.openTrackingWebsite(context, cardTrackUrl) }
@@ -300,7 +375,7 @@ fun OrderHistoryCard(
 
       Text(
         text = "${order.items.size} item(s) • ${order.city} • Total: ${CurrencyFormatter.format(order.total)}",
-        color = TextSecondaryDark,
+        color = TextSecondaryLight,
         fontSize = 12.sp
       )
 
@@ -309,7 +384,7 @@ fun OrderHistoryCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
       ) {
-        Text("View Order Details & Invoice", color = GoldPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text("View Order Details", color = GoldDark, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Icon(imageVector = Icons.Default.ChevronRight, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
       }
     }
@@ -331,43 +406,42 @@ fun OrderDetailScreen(
   }
   val userReturnRequests by viewModel.userReturnRequests.collectAsState()
   val currentUser by viewModel.currentUser.collectAsState()
-  val firebaseAuthState by viewModel.firebaseAuthState.collectAsState()
   val appSettings by viewModel.appSettings.collectAsState()
   val context = LocalContext.current
 
   var showReturnExchangeModal by remember { mutableStateOf(false) }
-  var showInvoiceModal by remember { mutableStateOf(false) }
 
   if (order == null) {
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .background(BlackMain),
+        .background(PureWhite),
       contentAlignment = Alignment.Center
     ) {
-      Text("Order not found", color = Color.White)
+      Text("Order not found", color = PureBlack)
     }
     return
   }
 
   Scaffold(
+    containerColor = PureWhite,
     topBar = {
       TopAppBar(
         title = {
-          Text("Order #${order.orderNumber}", color = GoldPrimary, fontWeight = FontWeight.Bold)
+          Text("Order #${order.orderNumber}", color = PureBlack, fontWeight = FontWeight.Bold)
         },
         navigationIcon = {
           IconButton(onClick = onBackClick) {
-            Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "Back", tint = GoldPrimary)
+            Icon(imageVector = Icons.Default.ArrowBack, contentDescription = "Back", tint = PureBlack)
           }
         },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = BlackSurface)
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = PureWhite)
       )
     },
     bottomBar = {
       Surface(
-        color = BlackSurface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+        color = PureWhite,
+        border = androidx.compose.foundation.BorderStroke(1.dp, LightDivider),
         modifier = Modifier.fillMaxWidth()
       ) {
         Column(
@@ -385,7 +459,7 @@ fun OrderDetailScreen(
                 .fillMaxWidth()
                 .height(44.dp),
               shape = RoundedCornerShape(10.dp),
-              colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldPrimary),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldDark),
               border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary)
             ) {
               Icon(imageVector = Icons.Outlined.AssignmentReturn, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -426,45 +500,26 @@ fun OrderDetailScreen(
       contentPadding = PaddingValues(16.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-      // 1. Order Status, Manual Courier Details, Tracking Website Link & Invoice Actions
+      // 1. Order Status & Manual Courier Details
       item {
-        ProfessionalOrderTracker(
-          order = order,
-          onOrderAgainClick = {
-            viewModel.reorderPastOrder(order) { addedCount ->
-              if (addedCount > 0) {
-                Toast.makeText(context, "$addedCount item(s) added to cart!", Toast.LENGTH_SHORT).show()
-                viewModel.selectedTab.value = 3 // Switch to Cart tab
-                viewModel.currentScreen.value = "main"
-              } else {
-                Toast.makeText(context, "Items are currently out of stock", Toast.LENGTH_SHORT).show()
-              }
-            }
-          },
-          onDownloadInvoiceClick = {
-            viewModel.generateAndShareInvoice(context, order)
-          },
-          onViewInvoiceClick = {
-            showInvoiceModal = true
-          }
-        )
+        ProfessionalOrderTracker(order = order)
       }
 
       // 2. Shipping & Payment Details Card
       item {
         Card(
           modifier = Modifier.fillMaxWidth(),
-          colors = CardDefaults.cardColors(containerColor = BlackCard),
-          border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+          colors = CardDefaults.cardColors(containerColor = PureWhite),
+          border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
           shape = RoundedCornerShape(12.dp)
         ) {
           Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            Text("Delivery & Payment Information", color = GoldPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-            Divider(color = BlackDivider)
-            SummaryRow("Payment Method", order.paymentMethod.ifBlank { "Cash on Delivery" }, valueColor = GoldPrimary)
+            Text("Delivery & Payment Information", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+            HorizontalDivider(color = LightDivider)
+            SummaryRow("Payment Method", order.paymentMethod.ifBlank { "Cash on Delivery" }, valueColor = GoldDark)
             SummaryRow("Payment Status", order.paymentStatus.ifBlank { "Pending" })
             SummaryRow("Recipient", order.customerName)
             SummaryRow("Contact Phone", order.phone)
@@ -481,16 +536,16 @@ fun OrderDetailScreen(
       item {
         Card(
           modifier = Modifier.fillMaxWidth(),
-          colors = CardDefaults.cardColors(containerColor = BlackCard),
-          border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+          colors = CardDefaults.cardColors(containerColor = PureWhite),
+          border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
           shape = RoundedCornerShape(12.dp)
         ) {
           Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
           ) {
-            Text("Items in this Package (${order.items.size})", color = GoldPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-            Divider(color = BlackDivider)
+            Text("Items in this Package (${order.items.size})", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+            HorizontalDivider(color = LightDivider)
 
             order.items.forEach { item ->
               Row(
@@ -498,29 +553,29 @@ fun OrderDetailScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
               ) {
                 Column(modifier = Modifier.weight(1f)) {
-                  Text(item.productName, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                  Text("Qty: ${item.quantity}${if (item.size.isNotBlank()) " | Size: ${item.size}" else ""}", color = TextSecondaryDark, fontSize = 11.sp)
+                  Text(item.productName, color = PureBlack, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                  Text("Qty: ${item.quantity}${if (item.size.isNotBlank()) " | Size: ${item.size}" else ""}", color = TextSecondaryLight, fontSize = 11.sp)
                 }
-                Text(CurrencyFormatter.format(item.totalPrice), color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(CurrencyFormatter.format(item.totalPrice), color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 13.sp)
               }
             }
 
-            Divider(color = BlackDivider)
+            HorizontalDivider(color = LightDivider)
 
             SummaryRow("Subtotal", CurrencyFormatter.format(order.subtotal))
             if (order.discount > 0) {
-              SummaryRow("Discount", "- ${CurrencyFormatter.format(order.discount)}", valueColor = GreenStock)
+              SummaryRow("Discount", "- ${CurrencyFormatter.format(order.discount)}", valueColor = Color(0xFF065F46))
             }
             SummaryRow("Delivery Fee", if (order.deliveryFee == 0.0) "FREE" else CurrencyFormatter.format(order.deliveryFee))
 
-            Divider(color = BlackDivider)
+            HorizontalDivider(color = LightDivider)
 
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
-              Text("Total Payable (${order.paymentMethod.ifBlank { "COD" }})", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-              Text(CurrencyFormatter.format(order.total), color = GoldPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+              Text("Total Payable (${order.paymentMethod.ifBlank { "COD" }})", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+              Text(CurrencyFormatter.format(order.total), color = GoldDark, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
             }
           }
         }
@@ -536,8 +591,6 @@ fun OrderDetailScreen(
       customerDefaultName = order.customerName,
       customerDefaultPhone = order.phone,
       customerDefaultEmail = order.email.ifBlank { currentUser?.email ?: "" },
-      firebaseAuthState = firebaseAuthState,
-      onFirebaseAuthCompleted = { viewModel.onFirebaseGoogleAuthCompleted() },
       onDismiss = { showReturnExchangeModal = false },
       onSubmitRequest = { orderNo, name, phone, email, type, reason, details, onSuccess, onError ->
         viewModel.submitReturnExchangeRequest(
@@ -552,14 +605,6 @@ fun OrderDetailScreen(
           onError = onError
         )
       }
-    )
-  }
-
-  // Interactive Invoice Modal (Order ID, Courier Name, Tracking ID & Clickable Tracking URL)
-  if (showInvoiceModal) {
-    OrderInvoiceDialog(
-      order = order,
-      onDismiss = { showInvoiceModal = false }
     )
   }
 }

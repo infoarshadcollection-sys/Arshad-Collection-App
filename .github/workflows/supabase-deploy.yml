@@ -17,7 +17,7 @@ jobs:
   deploy-supabase:
     runs-on: ubuntu-latest
     env:
-      DEFAULT_PROJECT_REF: mqpssfovovuhfkqhytpg
+      DEFAULT_PROJECT_REF: zfufthkakvhbfgpggrhq
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -58,11 +58,11 @@ jobs:
             exit 1
           fi
 
-      - name: Link Project mqpssfovovuhfkqhytpg & Push Pending SQL Migrations
+      - name: Link Project zfufthkakvhbfgpggrhq & Push Pending SQL Migrations
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'mqpssfovovuhfkqhytpg' }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'zfufthkakvhbfgpggrhq' }}
         run: |
           supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
           supabase db push
@@ -71,11 +71,14 @@ jobs:
       - name: Configure Server-Side Edge Function Secrets
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'mqpssfovovuhfkqhytpg' }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'zfufthkakvhbfgpggrhq' }}
           AUTO_MIGRATE_DEPLOY_SECRET: ${{ secrets.AUTO_MIGRATE_DEPLOY_SECRET }}
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
           ARSHAD_ADMIN_EMAIL: ${{ secrets.ARSHAD_ADMIN_EMAIL }}
+          WEBSITE_SYNC_SECRET: ${{ secrets.WEBSITE_SYNC_SECRET }}
+          WEBSITE_SYNC_WEBHOOK_URL: ${{ secrets.WEBSITE_SYNC_WEBHOOK_URL }}
+          WEBSITE_SYNC_PULL_URL: ${{ secrets.WEBSITE_SYNC_PULL_URL }}
         run: |
           supabase secrets set "AUTO_MIGRATE_DEPLOY_SECRET=$AUTO_MIGRATE_DEPLOY_SECRET" --project-ref "$PROJECT_REF"
           if [ -n "$SUPABASE_DB_URL" ]; then
@@ -87,19 +90,29 @@ jobs:
           if [ -n "$ARSHAD_ADMIN_EMAIL" ]; then
             supabase secrets set "ARSHAD_ADMIN_EMAIL=$ARSHAD_ADMIN_EMAIL" --project-ref "$PROJECT_REF"
           fi
+          if [ -n "$WEBSITE_SYNC_SECRET" ]; then
+            supabase secrets set "WEBSITE_SYNC_SECRET=$WEBSITE_SYNC_SECRET" --project-ref "$PROJECT_REF"
+          fi
+          if [ -n "$WEBSITE_SYNC_WEBHOOK_URL" ]; then
+            supabase secrets set "WEBSITE_SYNC_WEBHOOK_URL=$WEBSITE_SYNC_WEBHOOK_URL" --project-ref "$PROJECT_REF"
+          fi
+          if [ -n "$WEBSITE_SYNC_PULL_URL" ]; then
+            supabase secrets set "WEBSITE_SYNC_PULL_URL=$WEBSITE_SYNC_PULL_URL" --project-ref "$PROJECT_REF"
+          fi
 
-      - name: Deploy Edge Functions (auto-migrate-sync, send-push-notification & firebase-auth-bridge)
+      - name: Deploy Edge Functions (auto-migrate-sync, send-push-notification, firebase-auth-bridge & website-app-sync)
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'mqpssfovovuhfkqhytpg' }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'zfufthkakvhbfgpggrhq' }}
         run: |
           supabase functions deploy auto-migrate-sync --no-verify-jwt --project-ref "$PROJECT_REF"
           supabase functions deploy send-push-notification --no-verify-jwt --project-ref "$PROJECT_REF"
           supabase functions deploy firebase-auth-bridge --no-verify-jwt --project-ref "$PROJECT_REF"
+          supabase functions deploy website-app-sync --no-verify-jwt --project-ref "$PROJECT_REF"
 
       - name: Verify Unauthenticated Requests Are Rejected (HTTP 401/403)
         env:
-          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'mqpssfovovuhfkqhytpg' }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'zfufthkakvhbfgpggrhq' }}
         run: |
           base="https://${PROJECT_REF}.supabase.co"
           code_mig=$(curl -s -o /tmp/unauth_mig.json -w "%{http_code}" -X POST "$base/functions/v1/auto-migrate-sync" \
@@ -126,9 +139,17 @@ jobs:
             exit 1
           fi
 
+          code_sync=$(curl -s -o /tmp/unauth_sync.json -w "%{http_code}" -X POST "$base/functions/v1/website-app-sync" \
+            -H "Content-Type: application/json" -d '{"action":"sync_health"}')
+          echo "Unauthenticated website-app-sync HTTP $code_sync: $(cat /tmp/unauth_sync.json)"
+          if [ "$code_sync" != "401" ] && [ "$code_sync" != "403" ]; then
+            echo "::error::SECURITY FAILURE: website-app-sync accepted unauthenticated request (HTTP $code_sync)."
+            exit 1
+          fi
+
       - name: Trigger Authenticated Auto-Heal & Schema Verification
         env:
-          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'mqpssfovovuhfkqhytpg' }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'zfufthkakvhbfgpggrhq' }}
           AUTO_MIGRATE_DEPLOY_SECRET: ${{ secrets.AUTO_MIGRATE_DEPLOY_SECRET }}
         run: |
           base="https://${PROJECT_REF}.supabase.co"
@@ -154,7 +175,7 @@ jobs:
 
       - name: Verify Live REST Endpoints & RLS Policies
         env:
-          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'mqpssfovovuhfkqhytpg' }}
+          PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF || 'zfufthkakvhbfgpggrhq' }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           if [ -z "$SUPABASE_ANON_KEY" ]; then

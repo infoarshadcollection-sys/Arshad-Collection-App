@@ -52,13 +52,15 @@ class GeminiAiService(
     private const val MAX_CONTINUATION_PASSES = 2
   }
 
-  private val okHttpClient: OkHttpClient = customHttpClient ?: OkHttpClient.Builder()
-    .connectTimeout(30, TimeUnit.SECONDS)
-    .readTimeout(90, TimeUnit.SECONDS)
-    .writeTimeout(30, TimeUnit.SECONDS)
-    .callTimeout(120, TimeUnit.SECONDS)
-    .retryOnConnectionFailure(true)
-    .build()
+  private val okHttpClient: OkHttpClient by lazy {
+    customHttpClient ?: OkHttpClient.Builder()
+      .connectTimeout(30, TimeUnit.SECONDS)
+      .readTimeout(90, TimeUnit.SECONDS)
+      .writeTimeout(30, TimeUnit.SECONDS)
+      .callTimeout(120, TimeUnit.SECONDS)
+      .retryOnConnectionFailure(true)
+      .build()
+  }
 
   private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 

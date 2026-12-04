@@ -26,36 +26,18 @@ interface FirebaseOperationsDataSource {
   // Realtime observation streams
   fun observeFlashSales(): Flow<List<FlashSale>>
   fun observeBanners(): Flow<List<HomeBanner>>
-  fun observeCouponsAdmin(isAdmin: Boolean): Flow<List<Coupon>>
   fun observeAppSettings(): Flow<AppSettings?>
-  fun observeReturnRequests(userId: String, isAdmin: Boolean): Flow<List<ReturnExchangeRequest>>
-  fun observeAccountDeletionRequests(userId: String, isAdmin: Boolean): Flow<List<AccountDeletionRequest>>
+  fun observeReturnRequests(userId: String): Flow<List<ReturnExchangeRequest>>
+  fun observeAccountDeletionRequests(userId: String): Flow<List<AccountDeletionRequest>>
 
-  // Flash Sales CRUD
-  suspend fun upsertFlashSale(sale: FlashSale): Result<FlashSale>
-  suspend fun toggleFlashSaleActive(remoteId: String, isActive: Boolean): Result<Unit>
-  suspend fun deleteFlashSale(remoteId: String): Result<Unit>
-
-  // Banners CRUD
-  suspend fun upsertBanner(banner: HomeBanner): Result<HomeBanner>
-  suspend fun deleteBanner(remoteId: String): Result<Unit>
-
-  // Coupons CRUD & Lookup
-  suspend fun upsertCoupon(coupon: Coupon): Result<Unit>
-  suspend fun toggleCouponActive(code: String, isActive: Boolean): Result<Unit>
-  suspend fun deleteCoupon(code: String): Result<Unit>
+  // Coupons Lookup
   suspend fun fetchActiveCouponByCode(code: String): Result<Coupon?>
-
-  // App Store Settings
-  suspend fun upsertAppSettings(settings: AppSettings): Result<AppSettings>
 
   // Returns & Exchanges
   suspend fun createReturnRequest(req: ReturnExchangeRequest, userId: String): Result<String>
-  suspend fun updateReturnRequestStatus(remoteId: String, status: String, adminNotes: String): Result<Unit>
 
   // Account Deletions
   suspend fun createAccountDeletionRequest(req: AccountDeletionRequest): Result<String>
-  suspend fun updateAccountDeletionStatus(remoteId: String, status: String, adminNotes: String): Result<Unit>
 
   // Live connectivity verification
   suspend fun testLiveConnectivity(): Result<FirestoreSyncSnapshot>

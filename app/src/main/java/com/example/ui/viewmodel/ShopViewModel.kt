@@ -4,21 +4,17 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.firebase.FirebaseAuthBridgeState
-import com.example.data.firebase.FirebaseGoogleAuthHelper
 import com.example.data.firebase.FirestoreSyncSnapshot
-import com.example.data.firebase.GoogleSignInOutcome
 import com.example.data.local.ArshadDatabase
 import com.example.data.local.AuthSessionManager
 import com.example.data.model.*
 import com.example.data.repository.ArshadRepository
-import com.example.data.supabase.LiveBackendVerificationReport
 import com.example.data.supabase.RealtimeConnectionState
-import com.example.data.supabase.SelfHealingStatus
 import com.example.data.supabase.SupabaseSyncStatus
 import com.example.util.FirebaseServicesStatus
 import com.example.util.FirebaseTelemetryManager
 import com.example.util.PushNotificationManager
-import com.google.firebase.auth.FirebaseAuth
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -86,14 +82,8 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   val realtimeChannels: StateFlow<Map<String, String>> =
     repository.supabaseRealtimeManager?.channelStatuses ?: MutableStateFlow(emptyMap())
   val isSupabaseConfigured = MutableStateFlow(repository.supabaseConfig?.isConfigured() == true)
-  val liveBackendReport = MutableStateFlow<LiveBackendVerificationReport?>(null)
-  val isVerifyingBackend = MutableStateFlow(false)
-  val selfHealingStatus: StateFlow<SelfHealingStatus> =
-    repository.selfHealingStatus ?: MutableStateFlow(SelfHealingStatus())
   val supabaseAuthEmail = MutableStateFlow(repository.getSupabaseAuthEmail())
   val isSupabaseSessionAuthenticated = MutableStateFlow(repository.isSupabaseCloudAuthenticated())
-  val isAuthenticatingSupabase = MutableStateFlow(false)
-  val supabaseAuthError = MutableStateFlow<String?>(null)
 
   // Firebase Firestore (Android-Only Operations) States
   val firebaseSyncSnapshot: StateFlow<FirestoreSyncSnapshot> = repository.firebaseSyncSnapshot
@@ -119,45 +109,8 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun onFirebaseGoogleAuthCompleted() {
-    viewModelScope.launch {
-      val state = repository.refreshFirebaseSessionFromGoogle()
-      if (state is FirebaseAuthBridgeState.Authenticated) {
-        adminErrorMessage.value = null
-        firebaseTestResultMessage.value =
-          "✓ Connected to Firebase Cloud via Google (${state.email.ifBlank { state.uid }})."
-      }
-    }
-  }
-
-  fun signOutFirebaseGoogle() {
-    viewModelScope.launch {
-      repository.signOutFirebaseOnly()
-      firebaseTestResultMessage.value = null
-    }
-  }
-
-  fun attemptSilentFirebaseGoogleSignIn(context: android.content.Context) {
-    if (!FirebaseTelemetryManager.isFirebaseAvailable(context)) return
-    viewModelScope.launch {
-      val hasUser = try {
-        FirebaseAuth.getInstance().currentUser != null
-      } catch (_: Throwable) {
-        false
-      }
-      if (hasUser) {
-        repository.refreshFirebaseSessionFromGoogle()
-        return@launch
-      }
-      val outcome = FirebaseGoogleAuthHelper.attemptAutoSignIn(context)
-      if (outcome is GoogleSignInOutcome.Success) {
-        onFirebaseGoogleAuthCompleted()
-      }
-    }
-  }
-
   // Navigation / UI State
-  val currentScreen = MutableStateFlow("splash") // splash, onboarding, login, register, forgot_password, main, product_detail, checkout, order_confirmation, order_detail, admin_portal
+  val currentScreen = MutableStateFlow("splash") // splash, onboarding, login, register, forgot_password, main, product_detail, checkout, order_confirmation, order_detail
   val selectedTab = MutableStateFlow(0) // 0: Home, 1: Categories, 2: Search, 3: Cart, 4: Account
 
   // Auth & Session Persistence State (Synchronously restored from role-isolated AuthSessionManager)
@@ -183,9 +136,8 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   init {
-    // Ensure admin account is seeded and reconcile persistent session with Room & Supabase
+    // Reconcile persistent customer session with Room & Supabase on startup
     viewModelScope.launch {
-      repository.ensureAdminAccountSeeded()
       val persisted = initialRestoredSession
       var resolvedUser = persisted?.user
 
@@ -231,20 +183,32 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
         }
       }
 
-      launch {
-        if (repository.refreshSupabaseSessionIfNeeded()) {
-          supabaseAuthEmail.value = repository.getSupabaseAuthEmail()
-          isSupabaseSessionAuthenticated.value = repository.isSupabaseCloudAuthenticated()
-        }
+      if (repository.refreshSupabaseSessionIfNeeded()) {
+        supabaseAuthEmail.value = repository.getSupabaseAuthEmail()
+        isSupabaseSessionAuthenticated.value = repository.isSupabaseCloudAuthenticated()
       }
 
-      // Trigger initial Supabase & Firebase Firestore sync + push device registration (guest or logged-in user)
+      // Trigger initial Supabase & Firebase fallback sync + push device registration (guest or logged-in user)
       syncCurrentDevicePushRegistration()
       launch {
         repository.syncFirebaseAuthSession(currentUser.value)
       }
       if (repository.supabaseConfig?.isConfigured() == true) {
         repository.syncAllFromSupabase()
+        if (resolvedUser != null && repository.isSupabaseCloudAuthenticated()) {
+          repository.syncUserDataFromSupabase(resolvedUser.uid)
+          repository.savedAddressDao.getAddressForUserSync(resolvedUser.uid)?.let { syncedAddr ->
+            checkoutForm.value = checkoutForm.value.copy(
+              fullName = syncedAddr.fullName,
+              phone = syncedAddr.phone,
+              email = syncedAddr.email,
+              address = syncedAddr.address,
+              city = syncedAddr.city,
+              area = syncedAddr.area,
+              postalCode = syncedAddr.postalCode
+            )
+          }
+        }
         refreshSpinStatus()
       }
     }
@@ -267,99 +231,26 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   fun refreshFromSupabase(force: Boolean = false) {
     viewModelScope.launch {
       repository.syncAllFromSupabase(force)
-      syncCurrentDevicePushRegistration()
-    }
-  }
-
-  fun verifyLiveSupabaseBackend() {
-    if (isVerifyingBackend.value) return
-    viewModelScope.launch {
-      isVerifyingBackend.value = true
-      repository.verifyLiveBackendSchema()
-        .onSuccess { report ->
-          liveBackendReport.value = report
-        }
-        .onFailure { err ->
-          adminErrorMessage.value = err.message ?: "Failed to verify Supabase backend"
-        }
-      isVerifyingBackend.value = false
-    }
-  }
-
-  fun runAutomaticSelfHealingSync() {
-    if (isVerifyingBackend.value) return
-    viewModelScope.launch {
-      isVerifyingBackend.value = true
-      clearAdminFeedback()
-      repository.runAutomaticSelfHealingSync()
-        .onSuccess { report ->
-          liveBackendReport.value = report
-          if (report.isFullyVerified) {
-            adminFeedbackMessage.value = report.autoHealSummary.ifBlank {
-              "✓ Database schema, RLS policies & live sync verified automatically."
-            }
-          } else {
-            adminErrorMessage.value = "Auto-sync completed. Some backend tables are awaiting server migration activation."
-          }
-        }
-        .onFailure { err ->
-          adminErrorMessage.value = err.message ?: "Automatic self-healing sync failed"
-        }
-      isVerifyingBackend.value = false
-    }
-  }
-
-  fun updateSupabaseConfig(url: String, anonKey: String, bucket: String = "products") {
-    repository.supabaseConfig?.saveCredentials(url, anonKey, bucket)
-    isSupabaseConfigured.value = repository.supabaseConfig?.isConfigured() == true
-    viewModelScope.launch {
-      repository.syncAllFromSupabase(force = true)
-      syncCurrentDevicePushRegistration()
-      repository.verifyLiveBackendSchema().onSuccess { report ->
-        liveBackendReport.value = report
+      val user = currentUser.value
+      if (user != null && repository.isSupabaseCloudAuthenticated()) {
+        repository.syncUserDataFromSupabase(user.uid)
       }
-    }
-  }
-
-  fun signInAdminSupabaseCloud(email: String, password: String) {
-    if (isAuthenticatingSupabase.value) return
-    viewModelScope.launch {
-      isAuthenticatingSupabase.value = true
-      supabaseAuthError.value = null
-      repository.authenticateAdminSupabase(email, password)
-        .onSuccess { authedEmail ->
-          supabaseAuthEmail.value = authedEmail
-          isSupabaseSessionAuthenticated.value = true
-          adminFeedbackMessage.value = "Authenticated with Supabase Cloud as $authedEmail"
-          repository.verifyLiveBackendSchema().onSuccess { report ->
-            liveBackendReport.value = report
-          }
-        }
-        .onFailure { err ->
-          isSupabaseSessionAuthenticated.value = repository.isSupabaseCloudAuthenticated()
-          supabaseAuthError.value = err.message ?: "Supabase sign-in failed"
-        }
-      isAuthenticatingSupabase.value = false
+      syncCurrentDevicePushRegistration()
     }
   }
 
   // Catalog State
   val allProducts = repository.allActiveProducts.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-  val allProductsAdmin = repository.allProductsAdmin.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val categories = repository.allCategories.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-  val categoriesAdmin = repository.allCategoriesAdmin.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val banners = repository.activeBanners.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-  val bannersAdmin = repository.allBannersAdmin.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val featuredProducts = repository.featuredProducts.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val bestSellers = repository.bestSellers.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val newArrivals = repository.newArrivals.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val allFlashSales = repository.allFlashSales.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val homepageFlashSaleState = repository.homepageFlashSaleState.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomepageFlashSaleState())
   val flashSaleProducts = repository.flashSaleProducts.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-  val lowStockProducts = repository.lowStockProducts.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val appSettings = repository.appSettings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
   val activeCoupons = repository.allActiveCoupons.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-  val adminCustomers = repository.customerProfilesSummary.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
   fun enabledPaymentMethods(settings: AppSettings = appSettings.value): List<String> {
     val methods = mutableListOf<String>()
@@ -372,10 +263,36 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   // Search & Filter State
+  private val recentSearchesPrefsKey = "recent_searches_history_v1"
+
+  private fun loadPersistedRecentSearches(): List<String> {
+    val raw = sharedPrefs.getString(recentSearchesPrefsKey, null)?.trim().orEmpty()
+    if (raw.isBlank()) return emptyList()
+    return try {
+      val array = org.json.JSONArray(raw)
+      buildList<String> {
+        for (i in 0 until array.length()) {
+          val term = array.optString(i).trim()
+          if (term.isNotBlank() && none { it.equals(term, ignoreCase = true) }) {
+            add(term)
+          }
+        }
+      }.take(8)
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  private fun persistRecentSearches(terms: List<String>) {
+    val array = org.json.JSONArray()
+    terms.forEach { array.put(it) }
+    sharedPrefs.edit().putString(recentSearchesPrefsKey, array.toString()).apply()
+  }
+
   val searchQuery = MutableStateFlow("")
   val searchFilter = MutableStateFlow(FilterState())
   val sortOption = MutableStateFlow(SortOption.RELEVANCE)
-  val recentSearches = MutableStateFlow(listOf("Shalwar Kameez", "Bedsheets", "Abaya", "Multani Pottery", "Peshawari Chappal"))
+  val recentSearches = MutableStateFlow(loadPersistedRecentSearches())
   val popularSearches = listOf("Men's Kurta", "Embroidered Suit", "King Bed Sheet", "Curtains", "Crockery Set", "3-Piece Suit")
 
   val filteredProducts: StateFlow<List<Product>> = combine(
@@ -485,27 +402,9 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   val customerOrders = repository.allOrders.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val selectedOrder = MutableStateFlow<CustomerOrder?>(null)
 
-  // Admin State (Derived securely from the authenticated user's role)
-  val isAdminLoggedIn: StateFlow<Boolean> = currentUser.map { user ->
-    user?.role?.equals("admin", ignoreCase = true) == true
-  }.stateIn(
-    viewModelScope,
-    SharingStarted.Eagerly,
-    initialRestoredSession?.user?.role?.equals("admin", ignoreCase = true) == true
-  )
-  val adminSelectedTab = MutableStateFlow(0) // 0: Dashboard, 1: Products, 2: Categories, 3: Orders, 4: Flash Sales, 5: Returns, 6: Deletions, 7: Inventory, 8: Coupons, 9: Supabase, 10: Settings, 11: Invoices, 12: Notifications, 13: Banners, 14: Customers
-  val adminFeedbackMessage = MutableStateFlow<String?>(null)
-  val adminErrorMessage = MutableStateFlow<String?>(null)
-
-  fun clearAdminFeedback() {
-    adminFeedbackMessage.value = null
-    adminErrorMessage.value = null
-  }
-
   // Return & Exchange Requests
-  val allReturnRequests = repository.allReturnExchangeRequests.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val userReturnRequests: StateFlow<List<ReturnExchangeRequest>> = combine(
-    allReturnRequests,
+    repository.allReturnExchangeRequests,
     currentUser,
     firebaseAuthState
   ) { allReqs, user, fbState ->
@@ -522,9 +421,8 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
   // Account Deletion Requests
-  val allDeletionRequests = repository.allAccountDeletionRequests.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val userDeletionRequest: StateFlow<AccountDeletionRequest?> = combine(
-    allDeletionRequests,
+    repository.allAccountDeletionRequests,
     currentUser,
     firebaseAuthState
   ) { allReqs, user, fbState ->
@@ -550,8 +448,6 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   // Notifications
   val notifications = repository.allNotifications.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
   val showNotificationsInbox = MutableStateFlow(false)
-  val registeredDeviceCount = MutableStateFlow<Int?>(null)
-  val lastBroadcastStatus = MutableStateFlow<String?>(null)
 
   fun openNotificationsInbox() {
     showNotificationsInbox.value = true
@@ -562,15 +458,6 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
 
   fun closeNotificationsInbox() {
     showNotificationsInbox.value = false
-  }
-
-  fun refreshRegisteredDeviceCount() {
-    if (!isAdminLoggedIn.value) return
-    viewModelScope.launch {
-      repository.fetchRegisteredDeviceCount().onSuccess { count ->
-        registeredDeviceCount.value = count
-      }
-    }
   }
 
   // Flash Sale Timer & Live Evaluation Clock
@@ -626,7 +513,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     // Periodic foreground central catalog & promotions auto-refresh every 45 seconds
     viewModelScope.launch {
       while (true) {
-        delay(45_000L)
+        delay(10 * 60_000L) // sync once every 10 minutes
         if (isForegroundActive && repository.supabaseConfig?.isConfigured() == true) {
           repository.syncAllFromSupabase(force = false)
         }
@@ -654,6 +541,8 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  private var reviewsCollectionJob: Job? = null
+
   fun selectProduct(product: Product) {
     selectedProduct.value = product
     selectedSize.value = product.sizes.firstOrNull() ?: ""
@@ -664,7 +553,8 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     val currentRecent = recentlyViewed.value.filter { it.id != product.id }
     recentlyViewed.value = listOf(product) + currentRecent.take(9)
 
-    viewModelScope.launch {
+    reviewsCollectionJob?.cancel()
+    reviewsCollectionJob = viewModelScope.launch {
       repository.getReviewsForProduct(product.id).collect { reviews ->
         productReviews.value = reviews
       }
@@ -893,12 +783,31 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     currentScreen.value = "order_detail"
   }
 
+  fun updateSearchQuery(query: String) {
+    searchQuery.value = query
+  }
+
+  fun saveRecentSearch(query: String) {
+    val normalized = query.trim()
+    if (normalized.isBlank()) return
+    val updated = (listOf(normalized) + recentSearches.value.filterNot { it.equals(normalized, ignoreCase = true) }).take(8)
+    if (updated != recentSearches.value) {
+      recentSearches.value = updated
+      persistRecentSearches(updated)
+    }
+  }
+
+  fun clearRecentSearches() {
+    recentSearches.value = emptyList()
+    sharedPrefs.edit().remove(recentSearchesPrefsKey).apply()
+  }
+
   fun performSearch(query: String) {
     searchQuery.value = query
-    if (query.isNotBlank() && !recentSearches.value.contains(query)) {
-      recentSearches.value = (listOf(query) + recentSearches.value).take(8)
+    saveRecentSearch(query)
+    if (query.isNotBlank()) {
+      FirebaseTelemetryManager.logSearch(getApplication(), query.trim())
     }
-    FirebaseTelemetryManager.logSearch(getApplication(), query)
   }
 
   fun getFirebaseServicesStatus(): FirebaseServicesStatus =
@@ -916,153 +825,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     searchFilter.value = FilterState()
   }
 
-  // Admin Actions (Authorized against currentUser)
-  fun adminUpdateOrderStatus(orderId: Long, newStatus: OrderStatus) {
-    viewModelScope.launch {
-      repository.updateOrderStatus(orderId, newStatus, currentUser.value)
-    }
-  }
 
-  fun adminSaveProduct(product: Product) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      if (product.id == 0L) {
-        val result = repository.saveProduct(product, currentUser.value)
-        result.onSuccess { newId ->
-          adminFeedbackMessage.value = "✓ '${product.name}' saved & synced to central catalog."
-          if (product.isActive) {
-            val published = product.copy(id = newId)
-            broadcastNewProductArrival(published)
-          }
-        }.onFailure { err ->
-          adminErrorMessage.value = err.message ?: "Failed to save product to central database."
-        }
-      } else {
-        val previous = repository.getProductById(product.id)
-        val result = repository.updateProduct(product, currentUser.value)
-        result.onSuccess {
-          adminFeedbackMessage.value = "✓ '${product.name}' updated & synced across Website and Customer Apps."
-          if (product.isActive) {
-            if (previous == null || !previous.isActive) {
-              broadcastNewProductArrival(product)
-            } else {
-              val details = when {
-                product.salePrice != null && product.salePrice < product.price -> "Special Sale Price: Rs. ${product.salePrice.toLong()}"
-                product.stock > (previous.stock) -> "Stock replenished: ${product.stock} units available"
-                else -> "New styles & details updated"
-              }
-              broadcastProductUpdate(product, details)
-            }
-          }
-        }.onFailure { err ->
-          adminErrorMessage.value = err.message ?: "Failed to update product in central database."
-        }
-      }
-    }
-  }
-
-  fun broadcastNewProductArrival(product: Product) {
-    val actor = currentUser.value
-    if (actor?.role?.equals("admin", ignoreCase = true) != true) return
-
-    viewModelScope.launch {
-      val priceText = if (product.price > 0) "Rs. ${product.price.toLong()}" else ""
-      val title = "✨ New Arrival: ${product.name}"
-      val message = "Now available at Arshad Collection! $priceText - Discover timeless luxury craftsmanship."
-      val imageUrl = product.images.firstOrNull() ?: ""
-      val actionLink = "https://www.arshadcollection.store/products/${product.slug.ifBlank { product.id }}"
-      val productDedup = "new_product_${product.supabaseId.ifBlank { product.id.toString() }}"
-
-      repository.publishAdminNotification(
-        title = title,
-        message = message,
-        type = "NEW_PRODUCT",
-        imageUrl = imageUrl,
-        actionLink = actionLink,
-        productId = product.id,
-        productSupabaseId = product.supabaseId,
-        explicitDedupKey = productDedup,
-        actingUser = actor
-      )
-    }
-  }
-
-  fun broadcastProductUpdate(product: Product, updateDetails: String) {
-    val actor = currentUser.value
-    if (actor?.role?.equals("admin", ignoreCase = true) != true) return
-
-    viewModelScope.launch {
-      val title = "🔄 Updated: ${product.name}"
-      val message = "$updateDetails. Tap to explore the latest collection at Arshad Collection."
-      val imageUrl = product.images.firstOrNull() ?: ""
-      val actionLink = "https://www.arshadcollection.store/products/${product.slug.ifBlank { product.id }}"
-      val updateDedup = "product_update_${product.supabaseId.ifBlank { product.id.toString() }}_${(System.currentTimeMillis() / 60_000L)}"
-
-      repository.publishAdminNotification(
-        title = title,
-        message = message,
-        type = "PRODUCT_UPDATE",
-        imageUrl = imageUrl,
-        actionLink = actionLink,
-        productId = product.id,
-        productSupabaseId = product.supabaseId,
-        explicitDedupKey = updateDedup,
-        actingUser = actor
-      )
-    }
-  }
-
-  fun broadcastAdminAnnouncement(
-    title: String,
-    message: String,
-    actionLink: String = "",
-    type: String = "ANNOUNCEMENT",
-    onSuccess: () -> Unit = {},
-    onError: (String) -> Unit = {}
-  ) {
-    val actor = currentUser.value
-    if (actor?.role?.equals("admin", ignoreCase = true) != true) {
-      onError("Unauthorized: Only Store Admin can broadcast push notifications.")
-      return
-    }
-
-    viewModelScope.launch {
-      if (title.isBlank() || message.isBlank()) {
-        onError("Please provide both a title and message")
-        return@launch
-      }
-      lastBroadcastStatus.value = null
-      val result = repository.publishAdminNotification(
-        title = title.trim(),
-        message = message.trim(),
-        type = type,
-        imageUrl = "",
-        actionLink = actionLink.trim(),
-        actingUser = actor
-      )
-
-      result.onSuccess { dispatch ->
-        lastBroadcastStatus.value = when {
-          dispatch.fcmDispatched ->
-            "✓ Broadcast delivered via FCM & Cloud Sync (${dispatch.recipientCount} active devices notified)."
-          dispatch.savedToSupabase ->
-            "✓ Saved to Cloud & Realtime Sync! Deploy `send-push-notification` Edge Function + google-services.json for background FCM push."
-          else ->
-            "✓ Saved locally (configure Supabase credentials to reach other customer devices)."
-        }
-        onSuccess()
-      }.onFailure { err ->
-        onError(err.message ?: "Failed to broadcast notification")
-      }
-    }
-  }
-
-  fun adminDeleteNotification(id: Long, onSuccess: () -> Unit = {}) {
-    viewModelScope.launch {
-      val res = repository.deleteNotification(id, currentUser.value)
-      res.onSuccess { onSuccess() }
-    }
-  }
 
   fun openProductById(productId: Long, supabaseId: String = "") {
     viewModelScope.launch {
@@ -1116,157 +879,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun adminDeleteProduct(id: Long) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.deleteProduct(id, currentUser.value)
-        .onSuccess { adminFeedbackMessage.value = "✓ Product deleted across central catalog." }
-        .onFailure { adminErrorMessage.value = it.message ?: "Failed to delete product." }
-    }
-  }
 
-  fun adminUpdateStock(id: Long, newStock: Int) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.updateStock(id, newStock, currentUser.value)
-        .onSuccess { adminFeedbackMessage.value = "✓ Stock updated to $newStock & synced." }
-        .onFailure { adminErrorMessage.value = it.message ?: "Failed to update stock." }
-    }
-  }
-
-  fun adminSaveCategory(category: Category) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.saveCategory(category, currentUser.value)
-        .onSuccess { adminFeedbackMessage.value = "✓ Category '${category.name}' saved & synced." }
-        .onFailure { adminErrorMessage.value = it.message ?: "Failed to save category." }
-    }
-  }
-
-  fun adminToggleCategoryActive(category: Category, isActive: Boolean) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.saveCategory(category.copy(isActive = isActive), currentUser.value)
-        .onSuccess {
-          adminFeedbackMessage.value = "✓ Category '${category.name}' ${if (isActive) "activated" else "hidden"} & synced."
-        }
-        .onFailure { adminErrorMessage.value = it.message ?: "Failed to update category." }
-    }
-  }
-
-  fun adminDeleteCategory(id: String) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.deleteCategory(id, currentUser.value)
-        .onSuccess { adminFeedbackMessage.value = "✓ Category deleted across central database." }
-        .onFailure { adminErrorMessage.value = it.message ?: "Failed to delete category." }
-    }
-  }
-
-  fun adminSaveBanner(banner: HomeBanner) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.saveBanner(banner, currentUser.value)
-        .onSuccess { adminFeedbackMessage.value = "✓ Banner '${banner.title}' saved & synced to Android Customer Apps via Firebase Firestore." }
-        .onFailure { adminErrorMessage.value = it.message ?: "Failed to save banner to Firebase Firestore." }
-    }
-  }
-
-  fun adminDeleteBanner(id: Long) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.deleteBanner(id, currentUser.value)
-        .onSuccess { adminFeedbackMessage.value = "✓ Banner removed across Android Customer Apps." }
-        .onFailure { adminErrorMessage.value = it.message ?: "Failed to delete banner." }
-    }
-  }
-
-  fun adminSaveCoupon(coupon: Coupon) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.saveCoupon(coupon, currentUser.value)
-        .onSuccess { adminFeedbackMessage.value = "✓ Coupon '${coupon.code}' saved & synced via Firebase Firestore." }
-        .onFailure { adminErrorMessage.value = it.message ?: "Failed to save coupon to Firebase Firestore." }
-    }
-  }
-
-  fun adminToggleCouponActive(coupon: Coupon, isActive: Boolean) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.toggleCouponActive(coupon.code, isActive, currentUser.value)
-        .onSuccess {
-          adminFeedbackMessage.value = "✓ Coupon '${coupon.code}' ${if (isActive) "activated" else "paused"} on Firebase Firestore."
-        }
-        .onFailure { adminErrorMessage.value = it.message ?: "Failed to update coupon." }
-    }
-  }
-
-  fun adminDeleteCoupon(code: String) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.deleteCoupon(code, currentUser.value)
-        .onSuccess { adminFeedbackMessage.value = "✓ Coupon '$code' deleted from Firebase Firestore." }
-        .onFailure { adminErrorMessage.value = it.message ?: "Failed to delete coupon." }
-    }
-  }
-
-  fun adminSaveFlashSale(
-    sale: FlashSale,
-    onSuccess: () -> Unit = {},
-    onError: (String) -> Unit = {}
-  ) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.saveFlashSale(sale, currentUser.value)
-        .onSuccess {
-          repository.refreshActiveFlashSaleWindow(System.currentTimeMillis())
-          adminFeedbackMessage.value = "✓ Flash Sale '${sale.title}' saved & synced via Firebase Firestore."
-          onSuccess()
-        }
-        .onFailure {
-          val msg = it.message ?: "Failed to save Flash Sale"
-          adminErrorMessage.value = msg
-          onError(msg)
-        }
-    }
-  }
-
-  fun adminToggleFlashSaleActive(sale: FlashSale, isActive: Boolean) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.toggleFlashSaleActive(sale, isActive, currentUser.value)
-        .onSuccess {
-          repository.refreshActiveFlashSaleWindow(System.currentTimeMillis())
-          adminFeedbackMessage.value = "✓ Flash Sale '${sale.title}' ${if (isActive) "activated" else "paused"} on Firebase Firestore."
-        }
-        .onFailure {
-          adminErrorMessage.value = it.message ?: "Failed to update Flash Sale status."
-        }
-    }
-  }
-
-  fun adminDeleteFlashSale(sale: FlashSale) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.deleteFlashSale(sale, currentUser.value)
-        .onSuccess {
-          repository.refreshActiveFlashSaleWindow(System.currentTimeMillis())
-          adminFeedbackMessage.value = "✓ Flash Sale deleted across Android devices."
-        }
-        .onFailure {
-          adminErrorMessage.value = it.message ?: "Failed to delete Flash Sale."
-        }
-    }
-  }
-
-  fun adminUpdateSettings(settings: AppSettings) {
-    viewModelScope.launch {
-      clearAdminFeedback()
-      repository.updateSettings(settings, currentUser.value)
-        .onSuccess { adminFeedbackMessage.value = "✓ App Store & Delivery Settings saved to Firebase Firestore." }
-        .onFailure { adminErrorMessage.value = it.message ?: "Failed to sync store settings." }
-    }
-  }
 
   // --- Return & Exchange Methods ---
   fun submitReturnExchangeRequest(
@@ -1296,19 +909,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun adminUpdateReturnStatus(
-    requestId: Long,
-    status: String,
-    adminNotes: String,
-    onSuccess: () -> Unit = {},
-    onError: (String) -> Unit = {}
-  ) {
-    viewModelScope.launch {
-      val res = repository.updateReturnRequestStatus(requestId, status, adminNotes, currentUser.value)
-      res.onSuccess { onSuccess() }
-        .onFailure { onError(it.message ?: "Failed to update return status") }
-    }
-  }
+
 
   // --- Account Deletion Methods ---
   fun submitAccountDeletionRequest(
@@ -1333,90 +934,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun adminUpdateDeletionStatus(
-    requestId: Long,
-    status: String,
-    adminNotes: String,
-    onSuccess: () -> Unit = {},
-    onError: (String) -> Unit = {}
-  ) {
-    viewModelScope.launch {
-      val res = repository.updateAccountDeletionStatus(requestId, status, adminNotes, currentUser.value)
-      res.onSuccess { onSuccess() }
-        .onFailure { onError(it.message ?: "Failed to update request") }
-    }
-  }
 
-  fun adminProcessAccountDeletion(
-    request: AccountDeletionRequest,
-    onSuccess: () -> Unit = {},
-    onError: (String) -> Unit = {}
-  ) {
-    viewModelScope.launch {
-      val res = repository.processAccountDeletion(
-        requestId = request.id,
-        targetUserId = request.userId,
-        targetEmail = request.userEmail,
-        actingUser = currentUser.value
-      )
-      res.onSuccess { onSuccess() }
-        .onFailure { onError(it.message ?: "Failed to process deletion") }
-    }
-  }
-
-  // --- Order Management & Per-Order Courier Details ---
-  fun adminUpdateOrderCourierDetails(
-    orderId: Long,
-    courier: String,
-    trackingNumber: String,
-    trackingUrl: String,
-    orderStatus: OrderStatus? = null,
-    onSuccess: (CustomerOrder) -> Unit = {},
-    onError: (String) -> Unit = {}
-  ) {
-    viewModelScope.launch {
-      val res = repository.updateOrderCourierDetails(
-        orderId = orderId,
-        courier = courier,
-        trackingNumber = trackingNumber,
-        trackingUrl = trackingUrl,
-        orderStatus = orderStatus,
-        actingUser = currentUser.value
-      )
-      res.onSuccess { updatedOrder ->
-        if (selectedOrder.value?.id == updatedOrder.id) {
-          selectedOrder.value = updatedOrder
-        }
-        onSuccess(updatedOrder)
-      }.onFailure {
-        onError(it.message ?: "Failed to save courier details")
-      }
-    }
-  }
-
-  fun adminDeleteOrder(order: CustomerOrder, onComplete: (Boolean) -> Unit = {}) {
-    viewModelScope.launch {
-      val res = repository.deleteOrder(order.id, order.orderNumber, currentUser.value)
-      onComplete(res.isSuccess)
-    }
-  }
-
-  fun adminCleanTestOrders(testOrders: List<CustomerOrder>, onComplete: (Int) -> Unit = {}) {
-    viewModelScope.launch {
-      val res = repository.deleteTestOrders(testOrders, currentUser.value)
-      onComplete(res.getOrDefault(0))
-    }
-  }
-
-  fun adminUpdateFullOrder(updatedOrder: CustomerOrder, logNote: String, onComplete: (Boolean) -> Unit = {}) {
-    viewModelScope.launch {
-      val res = repository.updateFullOrder(updatedOrder, logNote, currentUser.value)
-      if (res.isSuccess && selectedOrder.value?.id == updatedOrder.id) {
-        selectedOrder.value = updatedOrder
-      }
-      onComplete(res.isSuccess)
-    }
-  }
 
   // --- Password Management ---
   fun changeUserPassword(
@@ -1437,51 +955,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun adminResetUserPassword(
-    targetEmail: String,
-    newPass: String,
-    onSuccess: () -> Unit,
-    onError: (String) -> Unit
-  ) {
-    viewModelScope.launch {
-      val res = repository.adminSetPassword(targetEmail, newPass, currentUser.value)
-      res.onSuccess { onSuccess() }
-        .onFailure { onError(it.message ?: "Failed to reset password.") }
-    }
-  }
 
-  // --- Admin Image Upload Management ---
-  val isUploadingImage = MutableStateFlow(false)
-  val uploadMessage = MutableStateFlow<String?>(null)
-  val uploadError = MutableStateFlow<String?>(null)
-
-  fun uploadImage(
-    uri: android.net.Uri,
-    context: android.content.Context,
-    folder: String,
-    onSuccess: (String) -> Unit
-  ) {
-    viewModelScope.launch {
-      isUploadingImage.value = true
-      uploadMessage.value = "Uploading image..."
-      uploadError.value = null
-      val result = repository.uploadImageFromUri(uri, context, folder, currentUser.value)
-      isUploadingImage.value = false
-      if (result.isSuccess) {
-        val url = result.getOrThrow()
-        uploadMessage.value = "Image uploaded successfully!"
-        onSuccess(url)
-      } else {
-        uploadError.value = result.exceptionOrNull()?.message ?: "Upload failed"
-      }
-    }
-  }
-
-  fun clearUploadStatus() {
-    uploadMessage.value = null
-    uploadError.value = null
-    isUploadingImage.value = false
-  }
 
   // --- Customer Authentication & Session Management Actions ---
 
@@ -1545,7 +1019,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
 
   fun login(
     email: String,
-    username: String,
+    username: String = "",
     password: String,
     onSuccess: () -> Unit = {}
   ) {
@@ -1595,7 +1069,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
         onSuccess()
       }.onFailure {
         // Enforce safe credential error without revealing internal state
-        authError.value = "Email, username or password is incorrect."
+        authError.value = "Email or password is incorrect."
       }
     }
   }
@@ -1605,7 +1079,6 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     repository.clearSupabaseAuthSession()
     supabaseAuthEmail.value = ""
     isSupabaseSessionAuthenticated.value = false
-    supabaseAuthError.value = null
 
     currentUser.value = null
     isUserLoggedIn.value = false
@@ -1764,20 +1237,40 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  // --- AI Assistant State & Actions ---
-  internal var geminiAiService = com.example.data.ai.GeminiAiService()
+  // --- AI Assistant State & Actions (Lazy, On-Demand Initialization) ---
+  internal var geminiAiServiceFactory: () -> com.example.data.ai.GeminiAiService = {
+    com.example.data.ai.GeminiAiService()
+  }
+  private var _geminiAiService: com.example.data.ai.GeminiAiService? = null
+  internal var geminiAiService: com.example.data.ai.GeminiAiService
+    get() = ensureAiInitialized()
+    set(value) {
+      synchronized(this) {
+        _geminiAiService = value
+        isAiInitialized.value = true
+        aiResponseCache.clear()
+        if (aiMessages.value.isEmpty()) {
+          aiMessages.value = listOf(createInitialAiWelcomeMessage())
+        }
+      }
+    }
+
+  val isAiInitialized = MutableStateFlow(false)
   private var activeAiJob: kotlinx.coroutines.Job? = null
   private var aiRequestSeq: Long = 0L
+  private var lastSubmittedPrompt: String = ""
+  private var lastSubmittedAtMs: Long = 0L
+  private val aiResponseCache = LinkedHashMap<String, com.example.data.ai.AiGenerationOutcome>()
 
   val isAiAssistantOpen = MutableStateFlow(false)
   val isAiThinking = MutableStateFlow(false)
 
-  private val initialAiWelcomeMessage = com.example.data.ai.ChatMessage(
+  private fun createInitialAiWelcomeMessage() = com.example.data.ai.ChatMessage(
     sender = com.example.data.ai.ChatSender.ASSISTANT,
     text = "Assalam-o-Alaikum! 🌟 Welcome to **Arshad Collection**.\n\nI am your AI Personal Stylist & Shopping Assistant. Ask me anything about:\n• Product recommendations & festive styles\n• Sizing, prices & in-stock availability\n• Delivery times (2-4 business days) & 7-day returns\n• Order tracking & customer support\n\nHow can I help you today?"
   )
 
-  val aiMessages = MutableStateFlow<List<com.example.data.ai.ChatMessage>>(listOf(initialAiWelcomeMessage))
+  val aiMessages = MutableStateFlow<List<com.example.data.ai.ChatMessage>>(emptyList())
 
   val aiSuggestedPrompts = listOf(
     "👗 Recommend festive wear under Rs. 4,000",
@@ -1788,7 +1281,29 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     "💬 Contact Arshad Collection on WhatsApp"
   )
 
+  @Synchronized
+  fun ensureAiInitialized(): com.example.data.ai.GeminiAiService {
+    val existing = _geminiAiService
+    if (existing != null) {
+      if (!isAiInitialized.value) {
+        isAiInitialized.value = true
+      }
+      if (aiMessages.value.isEmpty()) {
+        aiMessages.value = listOf(createInitialAiWelcomeMessage())
+      }
+      return existing
+    }
+    val created = geminiAiServiceFactory()
+    _geminiAiService = created
+    isAiInitialized.value = true
+    if (aiMessages.value.isEmpty()) {
+      aiMessages.value = listOf(createInitialAiWelcomeMessage())
+    }
+    return created
+  }
+
   fun openAiAssistant() {
+    ensureAiInitialized()
     isAiAssistantOpen.value = true
   }
 
@@ -1801,12 +1316,79 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     activeAiJob?.cancel()
     activeAiJob = null
     isAiThinking.value = false
-    aiMessages.value = listOf(initialAiWelcomeMessage)
+    lastSubmittedPrompt = ""
+    lastSubmittedAtMs = 0L
+    aiResponseCache.clear()
+    aiMessages.value = if (isAiInitialized.value) {
+      listOf(createInitialAiWelcomeMessage())
+    } else {
+      emptyList()
+    }
+  }
+
+  private fun buildAiCacheKey(prompt: String): String {
+    val settings = appSettings.value
+    val userUid = currentUser.value?.uid.orEmpty()
+    val userOrderCount = customerOrders.value.count { it.userId == userUid }
+    return buildString {
+      append(prompt.trim().lowercase())
+      append('|')
+      append(allProducts.value.size)
+      append('|')
+      append(settings.defaultDeliveryFee)
+      append('|')
+      append(settings.freeDeliveryThreshold)
+      append('|')
+      append(settings.whatsappNumber)
+      append('|')
+      append(userUid)
+      append('|')
+      append(userOrderCount)
+    }
   }
 
   fun sendAiUserMessage(userPrompt: String) {
     val prompt = userPrompt.trim()
-    if (prompt.isBlank() || isAiThinking.value) return
+    if (prompt.isBlank() || isAiThinking.value || activeAiJob?.isActive == true) return
+
+    ensureAiInitialized()
+
+    val now = System.currentTimeMillis()
+    val lastAssistantMsg = aiMessages.value.lastOrNull { it.sender == com.example.data.ai.ChatSender.ASSISTANT }
+    if (prompt.equals(lastSubmittedPrompt, ignoreCase = true) &&
+      (now - lastSubmittedAtMs) < 1500L &&
+      lastAssistantMsg?.isError != true
+    ) {
+      return
+    }
+    lastSubmittedPrompt = prompt
+    lastSubmittedAtMs = now
+
+    val cacheKey = buildAiCacheKey(prompt)
+    val cachedOutcome = aiResponseCache[cacheKey]
+    if (cachedOutcome != null && cachedOutcome.isComplete) {
+      val userMsg = com.example.data.ai.ChatMessage(
+        sender = com.example.data.ai.ChatSender.USER,
+        text = prompt
+      )
+      val cachedAssistantMsg = com.example.data.ai.ChatMessage(
+        sender = com.example.data.ai.ChatSender.ASSISTANT,
+        text = cachedOutcome.text,
+        recommendedProducts = cachedOutcome.recommendedProducts,
+        isError = false,
+        showWhatsAppButton = cachedOutcome.text.contains("WhatsApp", ignoreCase = true) ||
+          prompt.contains("whatsapp", ignoreCase = true) ||
+          prompt.contains("contact", ignoreCase = true) ||
+          prompt.contains("help", ignoreCase = true),
+        status = com.example.data.ai.AiResponseStatus.COMPLETED,
+        errorType = com.example.data.ai.AiErrorType.NONE,
+        finishReason = cachedOutcome.finishReason,
+        canRetry = false,
+        retryPrompt = prompt
+      )
+      aiMessages.value = aiMessages.value + userMsg + cachedAssistantMsg
+      return
+    }
 
     val historyBeforePrompt = aiMessages.value
     val userMsg = com.example.data.ai.ChatMessage(
@@ -1815,11 +1397,12 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     aiMessages.value = historyBeforePrompt + userMsg
-    launchAiGeneration(prompt = prompt, historyBeforePrompt = historyBeforePrompt)
+    launchAiGeneration(prompt = prompt, historyBeforePrompt = historyBeforePrompt, cacheKey = cacheKey)
   }
 
   fun retryAiMessage(failedMessage: com.example.data.ai.ChatMessage) {
-    if (isAiThinking.value) return
+    if (isAiThinking.value || activeAiJob?.isActive == true) return
+    ensureAiInitialized()
 
     val currentList = aiMessages.value
     val failedIdx = currentList.indexOfFirst { it.id == failedMessage.id }
@@ -1829,6 +1412,9 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     }.trim()
 
     if (promptToRetry.isBlank()) return
+
+    val cacheKey = buildAiCacheKey(promptToRetry)
+    aiResponseCache.remove(cacheKey)
 
     val historyWithoutFailed = if (failedIdx >= 0) {
       currentList.filterIndexed { index, _ -> index != failedIdx }
@@ -1845,12 +1431,13 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     aiMessages.value = historyWithoutFailed
-    launchAiGeneration(prompt = promptToRetry, historyBeforePrompt = historyBeforePrompt)
+    launchAiGeneration(prompt = promptToRetry, historyBeforePrompt = historyBeforePrompt, cacheKey = cacheKey)
   }
 
   private fun launchAiGeneration(
     prompt: String,
-    historyBeforePrompt: List<com.example.data.ai.ChatMessage>
+    historyBeforePrompt: List<com.example.data.ai.ChatMessage>,
+    cacheKey: String
   ) {
     val requestId = ++aiRequestSeq
     val assistantMsgId = java.util.UUID.randomUUID().toString()
@@ -1899,6 +1486,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
         if (requestId != aiRequestSeq) return@launch
 
         if (outcome.isComplete) {
+          aiResponseCache[cacheKey] = outcome
           val finalAssistantMsg = com.example.data.ai.ChatMessage(
             id = assistantMsgId,
             sender = com.example.data.ai.ChatSender.ASSISTANT,
@@ -2010,24 +1598,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  /**
-   * Sends a test verification email through the Supabase Edge Function.
-   */
-  fun testSupabaseEmail(recipient: String = com.example.data.supabase.SupabaseEmailService.ADMIN_EMAIL, onResult: ((Boolean, String) -> Unit)? = null) {
-    viewModelScope.launch {
-      val emailService = repository.supabaseEmailService
-      if (emailService != null) {
-        val res = emailService.sendTestEmail(recipient)
-        res.onSuccess { id ->
-          onResult?.invoke(true, "Test email dispatched successfully! ID: $id")
-        }.onFailure { err ->
-          onResult?.invoke(false, err.message ?: "Failed to dispatch test email")
-        }
-      } else {
-        onResult?.invoke(false, "Supabase email service is not configured")
-      }
-    }
-  }
+
 
   // --- 1. Language Support (English, Urdu, Roman Urdu) ---
   val appLanguage: StateFlow<com.example.util.AppLanguage> = com.example.util.LocalizationManager.currentLanguage
@@ -2037,7 +1608,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   // --- 2. Theme & Accessibility (Dark, Light, System, High Contrast) ---
-  val appThemeMode = MutableStateFlow(sharedPrefs.getString("app_theme_mode", "DARK") ?: "DARK")
+  val appThemeMode = MutableStateFlow(sharedPrefs.getString("app_theme_mode", "LIGHT") ?: "LIGHT")
   val isHighContrast = MutableStateFlow(sharedPrefs.getBoolean("high_contrast", false))
 
   fun setThemeMode(mode: String) {
@@ -2139,7 +1710,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
 
   fun clearBrowsingAndSearchHistory() {
     recentlyViewed.value = emptyList()
-    recentSearches.value = emptyList()
+    clearRecentSearches()
   }
 
   fun exportUserData(): String {
@@ -2150,7 +1721,7 @@ class ShopViewModel(application: Application) : AndroidViewModel(application) {
       appendLine("Generated: ${java.util.Date()}")
       appendLine("Customer Name: ${user?.username ?: "Guest"}")
       appendLine("Email: ${user?.email ?: "N/A"}")
-      appendLine("Member Role: ${user?.role ?: "CUSTOMER"}")
+      appendLine("Member Role: CUSTOMER")
       appendLine("\n--- ORDER HISTORY (${orders.size} Orders) ---")
       orders.forEach { o ->
         appendLine("• Order #${o.orderNumber} | Date: ${java.util.Date(o.createdAt)} | Total: Rs. ${o.total} | Status: ${o.orderStatus.displayName} | Source: ${o.orderSource}")

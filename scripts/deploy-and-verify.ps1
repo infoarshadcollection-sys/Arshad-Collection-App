@@ -7,7 +7,7 @@
 #   .\scripts\deploy-and-verify.ps1
 
 param(
-    [string]$ProjectRef = "mqpssfovovuhfkqhytpg",
+    [string]$ProjectRef = "zfufthkakvhbfgpggrhq",
     [switch]$SkipAndroidBuild
 )
 
@@ -77,12 +77,16 @@ if ($LASTEXITCODE -ne 0) { throw "Failed to deploy send-push-notification." }
 supabase functions deploy firebase-auth-bridge --no-verify-jwt --project-ref $ProjectRef
 if ($LASTEXITCODE -ne 0) { throw "Failed to deploy firebase-auth-bridge." }
 
+supabase functions deploy website-app-sync --no-verify-jwt --project-ref $ProjectRef
+if ($LASTEXITCODE -ne 0) { throw "Failed to deploy website-app-sync." }
+
 Write-Host "`n=== 5. Security Check: Confirming Unauthenticated Edge Function Calls Return 401/403 ===" -ForegroundColor Cyan
 $baseUrl = "https://$ProjectRef.supabase.co"
 foreach ($probe in @(
     @{ Url = "$baseUrl/functions/v1/auto-migrate-sync"; Body = '{"action":"auto_heal"}' },
     @{ Url = "$baseUrl/functions/v1/send-push-notification"; Body = '{"title":"Probe","message":"ShouldFail"}' },
-    @{ Url = "$baseUrl/functions/v1/firebase-auth-bridge"; Body = '{}' }
+    @{ Url = "$baseUrl/functions/v1/firebase-auth-bridge"; Body = '{}' },
+    @{ Url = "$baseUrl/functions/v1/website-app-sync"; Body = '{"action":"sync_health"}' }
 )) {
     $status = $null
     try {

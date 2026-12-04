@@ -16,8 +16,10 @@ import com.example.data.model.HomeBanner
 import com.example.data.model.OrderItem
 import com.example.data.model.OrderStatus
 import com.example.data.model.Product
+import com.example.data.model.ProductAlert
 import com.example.data.model.ReturnExchangeRequest
 import com.example.data.model.Review
+import com.example.data.model.SavedAddress
 import com.example.data.model.ShipmentCheckpoint
 import com.example.data.model.SpinCouponValidation
 import com.example.data.model.SpinErrorMapper
@@ -25,10 +27,6 @@ import com.example.data.model.SpinRpcException
 import com.example.data.model.SpinStatus
 import com.example.data.model.SpinWheelResult
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -43,15 +41,6 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-
-data class AutoHealResponse(
-  val ok: Boolean,
-  val migrated: Boolean = false,
-  val schemaReloaded: Boolean = false,
-  val missingTables: List<String> = emptyList(),
-  val actionsTaken: List<String> = emptyList(),
-  val summary: String = ""
-)
 
 data class RemoteNotificationRecord(
   val id: String = "",
@@ -90,6 +79,35 @@ data class BroadcastDispatchResult(
   val details: String = ""
 )
 
+data class RemoteCourierRecord(
+  val code: String,
+  val name: String,
+  val trackingUrlTemplate: String = "",
+  val logoUrl: String = "",
+  val helpline: String = "",
+  val isCustom: Boolean = false,
+  val isActive: Boolean = true
+)
+
+data class RemoteCartItemRecord(
+  val id: String = "",
+  val userId: String = "",
+  val productId: String = "",
+  val productNumericId: Long = 0L,
+  val selectedSize: String = "",
+  val selectedColor: String = "",
+  val quantity: Int = 1,
+  val addedAtMs: Long = System.currentTimeMillis()
+)
+
+data class RemoteWishlistItemRecord(
+  val id: String = "",
+  val userId: String = "",
+  val productId: String = "",
+  val productNumericId: Long = 0L,
+  val addedAtMs: Long = System.currentTimeMillis()
+)
+
 class SupabaseQuotaExceededException(message: String) : Exception(message)
 
 class SupabaseTableMissingException(val tableName: String, message: String) : Exception(message)
@@ -99,7 +117,6 @@ class SupabaseClient(private val config: SupabaseConfig) {
   companion object {
     private const val TAG = "SupabaseClient"
     private const val QUOTA_BACKOFF_MS = 5 * 60_000L
-    private const val AUTO_HEAL_COOLDOWN_MS = 10_000L
 
     fun stableNumericId(rawId: String): Long {
       rawId.trim().toLongOrNull()?.takeIf { it > 0L }?.let { return it }
@@ -126,14 +143,6 @@ class SupabaseClient(private val config: SupabaseConfig) {
   @Volatile
   private var quotaRestrictedUntilMs: Long = 0L
 
-  @Volatile
-  private var lastAutoHealAttemptMs: Long = 0L
-
-  private val autoHealLock = Any()
-
-  private val _selfHealingStatus = MutableStateFlow(SelfHealingStatus())
-  val selfHealingStatus: StateFlow<SelfHealingStatus> = _selfHealingStatus.asStateFlow()
-
   fun isQuotaRestricted(): Boolean = System.currentTimeMillis() < quotaRestrictedUntilMs
 
   fun clearQuotaRestriction() {
@@ -145,6 +154,8 @@ class SupabaseClient(private val config: SupabaseConfig) {
   fun getActiveUserAccessToken(): String? = resolveActiveUserAccessToken()
 
   fun getAuthEmail(): String = config.getAuthEmail()
+
+  fun getAuthUserId(): String = config.getAuthUserId()
 
   fun hasAuthenticatedSession(): Boolean = config.hasAuthenticatedSession()
 
@@ -166,207 +177,6 @@ class SupabaseClient(private val config: SupabaseConfig) {
       body.contains("42501") ||
       body.contains("row-level security", ignoreCase = true) ||
       body.contains("permission denied", ignoreCase = true)
-  }
-
-  /**
-   * Invokes the server-side `auto-migrate-sync` Edge Function to automatically detect & apply
-   * missing tables/columns, repair RLS policies, reload PostgREST schema cache, and sync Flash Sale statuses.
-   * Service role credentials stay strictly on the server and are never accessed by the Android client.
-   */
-  suspend fun invokeAutoMigrateAndHeal(
-    reason: String = "manual_sync",
-    force: Boolean = false
-  ): Result<AutoHealResponse> = withContext(Dispatchers.IO) {
-    invokeAutoMigrateAndHealBlocking(reason = reason, force = force)
-  }
-
-  private fun invokeAutoMigrateAndHealBlocking(
-    reason: String,
-    force: Boolean = false
-  ): Result<AutoHealResponse> {
-    if (!config.isConfigured()) {
-      return Result.failure(IllegalStateException("Supabase is not configured."))
-    }
-    if (isQuotaRestricted()) {
-      return Result.failure(SupabaseQuotaExceededException("Supabase quota temporarily restricted"))
-    }
-    synchronized(autoHealLock) {
-      val nowMs = System.currentTimeMillis()
-      if (!force && (nowMs - lastAutoHealAttemptMs) < AUTO_HEAL_COOLDOWN_MS) {
-        return if (_selfHealingStatus.value.serverMigrationActive) {
-          Result.success(
-            AutoHealResponse(
-              ok = true,
-              migrated = false,
-              schemaReloaded = false,
-              summary = _selfHealingStatus.value.lastHealSummary
-            )
-          )
-        } else {
-          Result.failure(IllegalStateException("Auto-heal cooldown active"))
-        }
-      }
-      lastAutoHealAttemptMs = nowMs
-      _selfHealingStatus.update { it.copy(isHealing = true) }
-
-      val url = config.getSupabaseUrl()
-      val anonKey = config.getAnonKey()
-      val bearer = resolveActiveUserAccessToken() ?: anonKey
-
-      return try {
-        val payload = JSONObject().apply {
-          put("action", "auto_heal")
-          put("reason", reason)
-        }
-        val req = Request.Builder()
-          .url("$url/functions/v1/auto-migrate-sync")
-          .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-          .addHeader("Content-Type", "application/json")
-          .addHeader("apikey", anonKey)
-          .addHeader("Authorization", "Bearer $bearer")
-          .build()
-
-        httpClient.newCall(req).execute().use { resp ->
-          val bodyStr = resp.body?.string().orEmpty()
-          if (!resp.isSuccessful) {
-            _selfHealingStatus.update {
-              it.copy(
-                isHealing = false,
-                serverMigrationActive = if (resp.code == 404) false else it.serverMigrationActive
-              )
-            }
-            return Result.failure(Exception("auto-migrate-sync HTTP ${resp.code}: $bodyStr"))
-          }
-          val json = try {
-            JSONObject(bodyStr)
-          } catch (_: Exception) {
-            JSONObject().put("ok", true)
-          }
-          val ok = json.optBoolean("ok", false)
-          val migrated = json.optBoolean("migrated", false)
-          val reloaded = json.optBoolean("schema_reloaded", false)
-          val missingArr = json.optJSONArray("missing_tables") ?: JSONArray()
-          val missing = (0 until missingArr.length()).mapNotNull { missingArr.optString(it).takeIf { s -> s.isNotBlank() } }
-          val actionsArr = json.optJSONArray("actions_taken") ?: JSONArray()
-          val actions = (0 until actionsArr.length()).mapNotNull { actionsArr.optString(it).takeIf { s -> s.isNotBlank() } }
-          val summaryText = actions.firstOrNull()
-            ?: if (ok) "Schema, RLS policies, and schema cache synchronized ($reason)" else "Auto-heal partial: missing ${missing.joinToString()}"
-
-          if (ok) {
-            inspectDatabaseSchemaBlocking()
-          }
-          _selfHealingStatus.update {
-            it.copy(
-              isHealing = false,
-              lastHealAtMs = System.currentTimeMillis(),
-              lastHealSummary = summaryText,
-              serverMigrationActive = ok
-            )
-          }
-          if (ok) {
-            Result.success(
-              AutoHealResponse(
-                ok = true,
-                migrated = migrated,
-                schemaReloaded = reloaded,
-                missingTables = missing,
-                actionsTaken = actions,
-                summary = summaryText
-              )
-            )
-          } else {
-            Result.failure(Exception(json.optString("error").ifBlank { summaryText }))
-          }
-        }
-      } catch (e: Exception) {
-        _selfHealingStatus.update { it.copy(isHealing = false) }
-        Result.failure(e)
-      }
-    }
-  }
-
-  /**
-   * Synchronizes Flash Sale statuses server-side via the Edge Function based on active start/end windows.
-   */
-  suspend fun syncRemoteFlashSaleStatuses(): Result<Boolean> = withContext(Dispatchers.IO) {
-    if (!config.isConfigured() || isQuotaRestricted()) {
-      return@withContext Result.success(false)
-    }
-    val url = config.getSupabaseUrl()
-    val anonKey = config.getAnonKey()
-    val bearer = resolveActiveUserAccessToken() ?: anonKey
-    try {
-      val payload = JSONObject().put("action", "sync_flash_sale_statuses")
-      val req = Request.Builder()
-        .url("$url/functions/v1/auto-migrate-sync")
-        .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-        .addHeader("Content-Type", "application/json")
-        .addHeader("apikey", anonKey)
-        .addHeader("Authorization", "Bearer $bearer")
-        .build()
-
-      httpClient.newCall(req).execute().use { resp ->
-        Result.success(resp.isSuccessful)
-      }
-    } catch (_: Exception) {
-      Result.success(false)
-    }
-  }
-
-  private fun invokeAdminMutateBlocking(
-    tableName: String,
-    operation: String,
-    payload: JSONObject? = null,
-    onConflictColumn: String = "id",
-    matchColumn: String = "id",
-    matchValue: String = ""
-  ): Result<String> {
-    if (!config.isConfigured()) {
-      return Result.failure(IllegalStateException("Supabase not configured"))
-    }
-    val userToken = resolveActiveUserAccessToken()
-      ?: return Result.failure(Exception("Authenticated admin session required for server-side mutation."))
-
-    val url = config.getSupabaseUrl()
-    val anonKey = config.getAnonKey()
-    return try {
-      val bodyJson = JSONObject().apply {
-        put("action", "admin_mutate")
-        put("table", tableName)
-        put("operation", operation)
-        if ((operation == "upsert" || operation == "patch") && payload != null) {
-          put("on_conflict", onConflictColumn)
-          put("match_column", matchColumn)
-          put("match_value", matchValue)
-          put("payload", payload)
-        } else if (operation == "delete") {
-          put("match_column", matchColumn)
-          put("match_value", matchValue)
-        }
-      }
-      val req = Request.Builder()
-        .url("$url/functions/v1/auto-migrate-sync")
-        .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-        .addHeader("Content-Type", "application/json")
-        .addHeader("apikey", anonKey)
-        .addHeader("Authorization", "Bearer $userToken")
-        .build()
-
-      httpClient.newCall(req).execute().use { resp ->
-        val bodyStr = resp.body?.string().orEmpty()
-        if (!resp.isSuccessful) {
-          return Result.failure(Exception("Server admin mutation HTTP ${resp.code}: $bodyStr"))
-        }
-        val obj = JSONObject(bodyStr)
-        if (!obj.optBoolean("ok", false)) {
-          return Result.failure(Exception(obj.optString("error").ifBlank { "Server mutation rejected" }))
-        }
-        val dataArr = obj.optJSONArray("data")
-        Result.success(dataArr?.toString() ?: "[]")
-      }
-    } catch (e: Exception) {
-      Result.failure(e)
-    }
   }
 
   /**
@@ -426,6 +236,12 @@ class SupabaseClient(private val config: SupabaseConfig) {
       var hasDeletionsTable = false
       var hasReviewsTable = false
       var hasCustomersTable = false
+      var hasCouriersTable = false
+      var hasCartItemsTable = false
+      var hasWishlistItemsTable = false
+      var hasSavedAddressesTable = false
+      var hasProductAlertsTable = false
+      var hasSpinTables = false
       val columns = mutableListOf<String>()
       val tableColsMap = linkedMapOf<String, List<String>>()
 
@@ -483,6 +299,12 @@ class SupabaseClient(private val config: SupabaseConfig) {
         hasDeletionsTable = defs.has("account_deletion_requests")
         hasReviewsTable = defs.has("product_reviews")
         hasCustomersTable = defs.has("customer_profiles")
+        hasCouriersTable = defs.has("couriers")
+        hasCartItemsTable = defs.has("cart_items")
+        hasWishlistItemsTable = defs.has("wishlist_items")
+        hasSavedAddressesTable = defs.has("saved_addresses")
+        hasProductAlertsTable = defs.has("product_alerts")
+        hasSpinTables = defs.has("spin_settings") && defs.has("spin_prizes")
 
         columns.addAll(extractPropNames(defs, detectedProducts))
         listOf(
@@ -492,13 +314,18 @@ class SupabaseClient(private val config: SupabaseConfig) {
           detectedFlashSales,
           detectedCoupons,
           detectedSettings,
+          "couriers",
           "orders",
           "order_items",
           "notifications",
           "return_exchange_requests",
           "account_deletion_requests",
           "product_reviews",
-          "customer_profiles"
+          "customer_profiles",
+          "cart_items",
+          "wishlist_items",
+          "saved_addresses",
+          "product_alerts"
         ).forEach { tbl ->
           val cols = extractPropNames(defs, tbl)
           if (cols.isNotEmpty()) tableColsMap[tbl] = cols
@@ -519,6 +346,12 @@ class SupabaseClient(private val config: SupabaseConfig) {
         hasDeletionsTable = paths.has("/account_deletion_requests")
         hasReviewsTable = paths.has("/product_reviews")
         hasCustomersTable = paths.has("/customer_profiles")
+        hasCouriersTable = paths.has("/couriers")
+        hasCartItemsTable = paths.has("/cart_items")
+        hasWishlistItemsTable = paths.has("/wishlist_items")
+        hasSavedAddressesTable = paths.has("/saved_addresses")
+        hasProductAlertsTable = paths.has("/product_alerts")
+        hasSpinTables = paths.has("/spin_settings")
       }
 
       val info = SupabaseSchemaInfo(
@@ -543,11 +376,17 @@ class SupabaseClient(private val config: SupabaseConfig) {
         hasDeletionsTable = hasDeletionsTable,
         hasReviewsTable = hasReviewsTable,
         hasCustomersTable = hasCustomersTable,
+        hasCouriersTable = hasCouriersTable,
+        hasCartItemsTable = hasCartItemsTable,
+        hasWishlistItemsTable = hasWishlistItemsTable,
+        hasSavedAddressesTable = hasSavedAddressesTable,
+        hasProductAlertsTable = hasProductAlertsTable,
+        hasSpinTables = hasSpinTables,
         hasRealtimeEnabled = true,
         isSchemaInspected = true
       )
       schemaInfo = info
-      Log.d(TAG, "Inspected schema: products=$hasProductsTable, categories=$hasCategoriesTable, banners=$hasBannersTable, coupons=$hasCouponsTable, flash_sales=$hasFlashSalesTable, settings=$hasSettingsTable, orders=$hasOrdersTable, returns=$hasReturnsTable, reviews=$hasReviewsTable, customers=$hasCustomersTable")
+      Log.d(TAG, "Inspected schema: products=$hasProductsTable, categories=$hasCategoriesTable, banners=$hasBannersTable, coupons=$hasCouponsTable, flash_sales=$hasFlashSalesTable, settings=$hasSettingsTable, couriers=$hasCouriersTable, orders=$hasOrdersTable, cart=$hasCartItemsTable, wishlist=$hasWishlistItemsTable, spin=$hasSpinTables")
       return Result.success(info)
     } catch (e: Exception) {
       Log.w(TAG, "Schema inspection fallback used: ${e.message}")
@@ -573,25 +412,28 @@ class SupabaseClient(private val config: SupabaseConfig) {
       "flash_sales",
       "coupons",
       "store_settings",
+      "couriers",
       "orders",
       "order_items",
       "notifications",
       "return_exchange_requests",
       "account_deletion_requests",
       "product_reviews",
-      "customer_profiles"
+      "customer_profiles",
+      "cart_items",
+      "wishlist_items",
+      "saved_addresses",
+      "product_alerts",
+      "spin_settings"
     )
     val presentMap = mutableMapOf<String, Boolean>()
-    val tableColsMap = linkedMapOf<String, List<String>>()
 
     for (tbl in logicalTables) {
       if (isQuotaRestricted()) {
         presentMap[tbl] = false
         continue
       }
-      val reqCols = SupabaseMigrationSql.REQUIRED_TABLE_COLUMNS[tbl].orEmpty()
-      val probeCols = probeExistingColumnsBlocking(url, anonKey, bearer, tbl, reqCols)
-      presentMap[tbl] = probeCols.tableExists
+      presentMap[tbl] = probeTableExistsBlocking(url, anonKey, bearer, tbl)
     }
 
     return SupabaseSchemaInfo(
@@ -616,298 +458,44 @@ class SupabaseClient(private val config: SupabaseConfig) {
       hasDeletionsTable = presentMap["account_deletion_requests"] == true,
       hasReviewsTable = presentMap["product_reviews"] == true,
       hasCustomersTable = presentMap["customer_profiles"] == true,
+      hasCouriersTable = presentMap["couriers"] == true,
+      hasCartItemsTable = presentMap["cart_items"] == true,
+      hasWishlistItemsTable = presentMap["wishlist_items"] == true,
+      hasSavedAddressesTable = presentMap["saved_addresses"] == true,
+      hasProductAlertsTable = presentMap["product_alerts"] == true,
+      hasSpinTables = presentMap["spin_settings"] == true,
       hasRealtimeEnabled = true,
       isSchemaInspected = true
     )
   }
 
-  private data class ColumnProbeResult(
-    val tableExists: Boolean,
-    val presentColumns: List<String>,
-    val missingColumns: List<String>
-  )
-
-  private fun probeExistingColumnsBlocking(
+  private fun probeTableExistsBlocking(
     url: String,
     anonKey: String,
     bearer: String,
-    tableName: String,
-    requiredCols: List<String>
-  ): ColumnProbeResult {
-    if (requiredCols.isEmpty()) {
-      return ColumnProbeResult(tableExists = true, presentColumns = emptyList(), missingColumns = emptyList())
-    }
+    tableName: String
+  ): Boolean {
     return try {
-      val selectCsv = requiredCols.joinToString(",")
-      val batchReq = Request.Builder()
-        .url("$url/rest/v1/$tableName?select=${Uri.encode(selectCsv)}&limit=0")
+      val probeReq = Request.Builder()
+        .url("$url/rest/v1/$tableName?select=*&limit=0")
         .addHeader("apikey", anonKey)
         .addHeader("Authorization", "Bearer $bearer")
         .addHeader("Accept", "application/json")
         .build()
 
-      httpClient.newCall(batchReq).execute().use { resp ->
+      httpClient.newCall(probeReq).execute().use { resp ->
         val body = resp.body?.string().orEmpty()
-        if (resp.isSuccessful) {
-          return ColumnProbeResult(tableExists = true, presentColumns = requiredCols, missingColumns = emptyList())
-        }
-        if (resp.code == 404 || body.contains("PGRST205", ignoreCase = true)) {
-          return ColumnProbeResult(tableExists = false, presentColumns = emptyList(), missingColumns = requiredCols)
-        }
         checkAndRecordQuotaRestriction(resp.code, body)
-        if (resp.code == 401 || resp.code == 403 || body.contains("42501")) {
-          // Table exists but RLS denied direct read; column probing not reliable for anon
-          return ColumnProbeResult(tableExists = true, presentColumns = emptyList(), missingColumns = emptyList())
+        when {
+          resp.isSuccessful -> true
+          resp.code == 404 || body.contains("PGRST205", ignoreCase = true) -> false
+          resp.code == 401 || resp.code == 403 || body.contains("42501") -> true
+          else -> true
         }
-        // Individual column probing when batch select failed with 400 (PGRST204 / 42703)
-        val present = mutableListOf<String>()
-        val missing = mutableListOf<String>()
-        for (col in requiredCols) {
-          val colReq = Request.Builder()
-            .url("$url/rest/v1/$tableName?select=${Uri.encode(col)}&limit=0")
-            .addHeader("apikey", anonKey)
-            .addHeader("Authorization", "Bearer $bearer")
-            .addHeader("Accept", "application/json")
-            .build()
-          httpClient.newCall(colReq).execute().use { cResp ->
-            val cBody = cResp.body?.string().orEmpty()
-            if (cResp.isSuccessful) {
-              present.add(col)
-            } else if (cResp.code == 404 || cBody.contains("PGRST205", ignoreCase = true)) {
-              return ColumnProbeResult(tableExists = false, presentColumns = emptyList(), missingColumns = requiredCols)
-            } else {
-              missing.add(col)
-            }
-          }
-        }
-        ColumnProbeResult(tableExists = true, presentColumns = present, missingColumns = missing)
       }
     } catch (_: Exception) {
-      ColumnProbeResult(tableExists = false, presentColumns = emptyList(), missingColumns = requiredCols)
+      false
     }
-  }
-
-  /**
-   * Executes live verification checks against the configured Supabase REST API:
-   * 1. Inspects OpenAPI schema & required columns (with publishable-key PostgREST column fallback).
-   * 2. Probes each required table via GET to detect PGRST205 HTTP 404, missing PGRST204 columns, or RLS permission errors.
-   */
-  suspend fun verifyLiveBackendSchema(
-    realtimeConnected: Boolean = false,
-    realtimeChannels: Map<String, String> = emptyMap()
-  ): Result<LiveBackendVerificationReport> = withContext(Dispatchers.IO) {
-    if (!config.isConfigured()) {
-      return@withContext Result.failure(IllegalStateException("Supabase is not configured yet."))
-    }
-
-    val url = config.getSupabaseUrl()
-    val anonKey = config.getAnonKey()
-    val bearer = resolveActiveUserAccessToken() ?: anonKey
-    var openApiReachable = false
-    var openApiError = ""
-    var publishableOpenApiRestricted = false
-
-    try {
-      val pingReq = Request.Builder()
-        .url("$url/rest/v1/")
-        .addHeader("apikey", anonKey)
-        .addHeader("Authorization", "Bearer $bearer")
-        .addHeader("Accept", "application/json")
-        .build()
-      httpClient.newCall(pingReq).execute().use { resp ->
-        if (resp.isSuccessful) {
-          openApiReachable = true
-        } else {
-          val err = resp.body?.string().orEmpty()
-          checkAndRecordQuotaRestriction(resp.code, err)
-          val extracted = extractPostgrestErrorMessage(err)
-          if (resp.code == 401 && extracted.contains("Secret API key required", ignoreCase = true)) {
-            publishableOpenApiRestricted = true
-          } else {
-            openApiError = "HTTP ${resp.code}: $extracted"
-          }
-        }
-      }
-    } catch (e: Exception) {
-      openApiError = e.message ?: "Unable to reach Supabase REST endpoint"
-    }
-
-    inspectDatabaseSchema()
-    val currentSchema = schemaInfo
-
-    val results = probeAllTablesForVerification(url, anonKey, bearer, currentSchema)
-    if (publishableOpenApiRestricted && results.any { it.restHttpStatus in 200..299 || it.errorCode == "PGRST205" }) {
-      openApiReachable = true
-      openApiError = ""
-    }
-
-    var autoHealApplied = false
-    var autoHealSummary = ""
-    if (results.any { !it.isHealthy } && !isQuotaRestricted()) {
-      val healRes = invokeAutoMigrateAndHealBlocking(reason = "schema_verification_audit", force = true)
-      if (healRes.isSuccess) {
-        val healReport = healRes.getOrThrow()
-        autoHealApplied = true
-        autoHealSummary = healReport.summary
-        val refreshedSchema = schemaInfo
-        val postHealBearer = resolveActiveUserAccessToken() ?: anonKey
-        val postHealResults = probeAllTablesForVerification(url, anonKey, postHealBearer, refreshedSchema)
-        val postMigrationNeeded = postHealResults.any { !it.isHealthy }
-        return@withContext Result.success(
-          LiveBackendVerificationReport(
-            checkedAtMs = System.currentTimeMillis(),
-            openApiReachable = openApiReachable,
-            openApiError = openApiError,
-            tableResults = postHealResults,
-            realtimeConnected = realtimeConnected,
-            realtimeChannels = realtimeChannels,
-            migrationRequired = postMigrationNeeded,
-            autoHealApplied = autoHealApplied,
-            autoHealSummary = autoHealSummary
-          )
-        )
-      }
-    }
-
-    val migrationNeeded = results.any { !it.isHealthy }
-    Result.success(
-      LiveBackendVerificationReport(
-        checkedAtMs = System.currentTimeMillis(),
-        openApiReachable = openApiReachable,
-        openApiError = openApiError,
-        tableResults = results,
-        realtimeConnected = realtimeConnected,
-        realtimeChannels = realtimeChannels,
-        migrationRequired = migrationNeeded,
-        autoHealApplied = autoHealApplied,
-        autoHealSummary = autoHealSummary
-      )
-    )
-  }
-
-  private fun probeAllTablesForVerification(
-    url: String,
-    anonKey: String,
-    bearer: String,
-    currentSchema: SupabaseSchemaInfo
-  ): List<TableVerificationResult> {
-    val tablePairs = listOf(
-      "products" to currentSchema.detectedProductsTable.ifBlank { "products" },
-      "categories" to currentSchema.detectedCategoriesTable.ifBlank { "categories" },
-      "banners" to currentSchema.detectedBannersTable.ifBlank { "banners" },
-      "flash_sales" to currentSchema.detectedFlashSalesTable.ifBlank { "flash_sales" },
-      "coupons" to currentSchema.detectedCouponsTable.ifBlank { "coupons" },
-      "store_settings" to currentSchema.detectedSettingsTable.ifBlank { "store_settings" },
-      "orders" to "orders",
-      "order_items" to "order_items",
-      "notifications" to "notifications",
-      "return_exchange_requests" to "return_exchange_requests",
-      "account_deletion_requests" to "account_deletion_requests",
-      "product_reviews" to "product_reviews",
-      "customer_profiles" to "customer_profiles"
-    )
-
-    val results = mutableListOf<TableVerificationResult>()
-    for ((logicalKey, actualTable) in tablePairs) {
-      val detectedCols = currentSchema.tableColumns[actualTable].orEmpty()
-      val requiredCols = SupabaseMigrationSql.REQUIRED_TABLE_COLUMNS[logicalKey].orEmpty()
-      var missingCols = if (detectedCols.isNotEmpty()) {
-        requiredCols.filterNot { it in detectedCols }
-      } else {
-        emptyList()
-      }
-
-      try {
-        val probeReq = Request.Builder()
-          .url("$url/rest/v1/$actualTable?select=*&limit=20")
-          .addHeader("apikey", anonKey)
-          .addHeader("Authorization", "Bearer $bearer")
-          .addHeader("Accept", "application/json")
-          .build()
-
-        httpClient.newCall(probeReq).execute().use { resp ->
-          val body = resp.body?.string().orEmpty()
-          when {
-            resp.isSuccessful -> {
-              if (detectedCols.isEmpty() && requiredCols.isNotEmpty()) {
-                val colProbe = probeExistingColumnsBlocking(url, anonKey, bearer, actualTable, requiredCols)
-                missingCols = colProbe.missingColumns
-              }
-              val rowCount = try {
-                JSONArray(body).length()
-              } catch (_: Exception) {
-                0
-              }
-              results.add(
-                TableVerificationResult(
-                  tableName = actualTable,
-                  existsInSchemaCache = true,
-                  restHttpStatus = resp.code,
-                  rlsReadable = true,
-                  rowCountSampled = rowCount,
-                  missingColumns = missingCols
-                )
-              )
-            }
-
-            resp.code == 404 || body.contains("PGRST205", ignoreCase = true) -> {
-              results.add(
-                TableVerificationResult(
-                  tableName = actualTable,
-                  existsInSchemaCache = false,
-                  restHttpStatus = resp.code,
-                  rlsReadable = false,
-                  missingColumns = requiredCols,
-                  errorCode = "PGRST205",
-                  errorMessage = "Table 'public.$actualTable' missing from PostgREST schema cache (HTTP ${resp.code}). Auto-heal retries when server migration service is active."
-                )
-              )
-            }
-
-            resp.code == 401 || resp.code == 403 || body.contains("42501") -> {
-              results.add(
-                TableVerificationResult(
-                  tableName = actualTable,
-                  existsInSchemaCache = true,
-                  restHttpStatus = resp.code,
-                  rlsReadable = false,
-                  missingColumns = missingCols,
-                  errorCode = "RLS_DENIED",
-                  errorMessage = "RLS / table GRANT blocked SELECT on '$actualTable' (HTTP ${resp.code})."
-                )
-              )
-            }
-
-            else -> {
-              checkAndRecordQuotaRestriction(resp.code, body)
-              results.add(
-                TableVerificationResult(
-                  tableName = actualTable,
-                  existsInSchemaCache = resp.code != 404,
-                  restHttpStatus = resp.code,
-                  rlsReadable = false,
-                  missingColumns = missingCols,
-                  errorCode = "HTTP_${resp.code}",
-                  errorMessage = extractPostgrestErrorMessage(body)
-                )
-              )
-            }
-          }
-        }
-      } catch (e: Exception) {
-        results.add(
-          TableVerificationResult(
-            tableName = actualTable,
-            existsInSchemaCache = false,
-            restHttpStatus = 0,
-            rlsReadable = false,
-            errorCode = "NETWORK",
-            errorMessage = e.message ?: "Network error"
-          )
-        )
-      }
-    }
-    return results
   }
 
   /**
@@ -1631,12 +1219,14 @@ class SupabaseClient(private val config: SupabaseConfig) {
         put("shipment_history_json", shipmentHistoryToJsonArray(order.shipmentHistory))
       }
 
+      val hasUserJwt = resolveActiveUserAccessToken() != null
       val saveRes = executePostgrestUpsertWithSchemaFallback(
         tableName = "orders",
-        onConflictColumn = "order_number",
+        onConflictColumn = null,
         payload = fullPayload,
         bearer = bearer,
-        preferReturnRepresentation = true,
+        preferReturnRepresentation = hasUserJwt,
+        useMergeDuplicates = false,
         protectedKeys = setOf("order_number", "customer_name", "total"),
         maxStrips = 22
       )
@@ -1646,8 +1236,9 @@ class SupabaseClient(private val config: SupabaseConfig) {
         onSuccess = { bodyStr ->
           Log.d(TAG, "Order #${order.orderNumber} successfully saved to Supabase: $bodyStr")
           try {
-            val jsonArr = JSONArray(bodyStr)
-            if (jsonArr.length() > 0) {
+            if (bodyStr.trim().startsWith("[")) {
+              val jsonArr = JSONArray(bodyStr)
+              if (jsonArr.length() > 0) {
               val insertedOrderObj = jsonArr.getJSONObject(0)
               val orderId = insertedOrderObj.opt("id")
               if (orderId != null && orderId.toString().isNotBlank() && orderId.toString() != "null") {
@@ -1690,6 +1281,7 @@ class SupabaseClient(private val config: SupabaseConfig) {
                     httpClient.newCall(buildItemsReq(minItemsArr)).execute().close()
                   } else {
                     itemsResp.close()
+                  }
                   }
                 }
               }
@@ -2478,8 +2070,13 @@ class SupabaseClient(private val config: SupabaseConfig) {
         }
       }
 
-      val rating = obj.optDouble("rating", 4.8).toFloat()
-      val reviewCount = obj.optInt("review_count", 12)
+      val reviewCount = maxOf(0, obj.optInt("review_count", 0))
+      val rawRating = obj.optDouble("rating", 0.0)
+      val rating = if (reviewCount > 0 && !rawRating.isNaN() && rawRating > 0.0) {
+        rawRating.toFloat().coerceIn(0f, 5f)
+      } else {
+        0f
+      }
       val isFeatured = obj.optBoolean("is_featured", false)
       val isBestSeller = obj.optBoolean("is_best_seller", false)
       val isNewArrival = obj.optBoolean("is_new_arrival", false)
@@ -2611,7 +2208,7 @@ class SupabaseClient(private val config: SupabaseConfig) {
           }
           val parsed = parseAuthResponse(body, fallbackEmail = email)
             ?: return@withContext Result.failure(Exception("Missing access_token in auth response"))
-          config.saveAuthSession(parsed.accessToken, parsed.refreshToken, parsed.expiresIn, parsed.email)
+          config.saveAuthSession(parsed.accessToken, parsed.refreshToken, parsed.expiresIn, parsed.email, parsed.userId)
           Result.success(parsed)
         }
       } catch (e: Exception) {
@@ -2649,7 +2246,7 @@ class SupabaseClient(private val config: SupabaseConfig) {
         }
         val parsed = parseAuthResponse(body, fallbackEmail = email, fallbackUsername = username)
         if (parsed != null && parsed.accessToken.isNotBlank()) {
-          config.saveAuthSession(parsed.accessToken, parsed.refreshToken, parsed.expiresIn, parsed.email)
+          config.saveAuthSession(parsed.accessToken, parsed.refreshToken, parsed.expiresIn, parsed.email, parsed.userId)
           Result.success(parsed)
         } else {
           Result.failure(Exception("Account created in Supabase; email confirmation or sign-in required."))
@@ -2678,7 +2275,7 @@ class SupabaseClient(private val config: SupabaseConfig) {
         if (!resp.isSuccessful) return null
         val body = resp.body?.string().orEmpty()
         val parsed = parseAuthResponse(body) ?: return null
-        config.saveAuthSession(parsed.accessToken, parsed.refreshToken, parsed.expiresIn, parsed.email)
+        config.saveAuthSession(parsed.accessToken, parsed.refreshToken, parsed.expiresIn, parsed.email, parsed.userId)
         parsed.accessToken
       }
     } catch (_: Exception) {
@@ -3062,15 +2659,21 @@ class SupabaseClient(private val config: SupabaseConfig) {
     }
   }
 
-  suspend fun upsertReturnExchangeRequest(request: ReturnExchangeRequest): Result<String> = withContext(Dispatchers.IO) {
+  suspend fun upsertReturnExchangeRequest(
+    request: ReturnExchangeRequest,
+    userId: String = ""
+  ): Result<String> = withContext(Dispatchers.IO) {
     if (!config.isConfigured()) return@withContext Result.failure(IllegalStateException("Supabase not configured."))
-    val url = config.getSupabaseUrl()
     val anonKey = config.getAnonKey()
     val bearer = resolveActiveUserAccessToken() ?: anonKey
     val remoteId = request.remoteId.ifBlank { UUID.randomUUID().toString() }
+    val resolvedUserId = userId.ifBlank { config.getAuthUserId() }
     try {
       val payload = JSONObject().apply {
         put("id", remoteId)
+        if (resolvedUserId.isNotBlank()) {
+          put("user_id", resolvedUserId)
+        }
         put("order_number", request.orderNumber)
         put("customer_name", request.customerName)
         put("customer_phone", request.customerPhone)
@@ -3084,10 +2687,11 @@ class SupabaseClient(private val config: SupabaseConfig) {
       }
       executePostgrestUpsertWithSchemaFallback(
         tableName = "return_exchange_requests",
-        onConflictColumn = "id",
+        onConflictColumn = null,
         payload = payload,
         bearer = bearer,
         preferReturnRepresentation = false,
+        useMergeDuplicates = false,
         protectedKeys = setOf("id", "order_number")
       ).map { remoteId }
     } catch (e: Exception) {
@@ -3150,10 +2754,11 @@ class SupabaseClient(private val config: SupabaseConfig) {
       }
       executePostgrestUpsertWithSchemaFallback(
         tableName = "account_deletion_requests",
-        onConflictColumn = "id",
+        onConflictColumn = null,
         payload = payload,
         bearer = bearer,
         preferReturnRepresentation = false,
+        useMergeDuplicates = false,
         protectedKeys = setOf("id")
       ).map { remoteId }
     } catch (e: Exception) {
@@ -3186,7 +2791,8 @@ class SupabaseClient(private val config: SupabaseConfig) {
             reviewText = obj.optString("review_text"),
             isVerifiedPurchase = obj.optBoolean("is_verified_purchase", true),
             createdAt = obj.optLong("created_at_ms", 0L).let { if (it > 0L) it else parseIsoTimestamp(obj.optString("created_at")) },
-            isApproved = obj.optBoolean("is_approved", true)
+            isApproved = obj.optBoolean("is_approved", true),
+            productSupabaseId = obj.optString("product_supabase_id").trim()
           )
         )
       }
@@ -3214,10 +2820,11 @@ class SupabaseClient(private val config: SupabaseConfig) {
       }
       executePostgrestUpsertWithSchemaFallback(
         tableName = "product_reviews",
-        onConflictColumn = "id",
+        onConflictColumn = null,
         payload = payload,
         bearer = bearer,
         preferReturnRepresentation = false,
+        useMergeDuplicates = false,
         protectedKeys = setOf("id", "product_id")
       ).map { remoteId }
     } catch (e: Exception) {
@@ -3306,6 +2913,397 @@ class SupabaseClient(private val config: SupabaseConfig) {
     }
   }
 
+  // --- Couriers, Atomic Stock/Coupon Helpers & Customer Persistence Tables ---
+
+  suspend fun fetchCouriers(): Result<List<RemoteCourierRecord>> = withContext(Dispatchers.IO) {
+    if (!config.isConfigured()) return@withContext Result.failure(IllegalStateException("Supabase not configured."))
+    if (isQuotaRestricted()) return@withContext Result.failure(SupabaseQuotaExceededException("Quota restricted"))
+    executePostgrestGetWithSelfHeal(
+      tableName = "couriers",
+      queryParams = "select=*&order=name.asc"
+    ).mapCatching { bodyStr ->
+      val arr = JSONArray(bodyStr)
+      val list = mutableListOf<RemoteCourierRecord>()
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val code = obj.optString("code").trim().uppercase(Locale.ROOT)
+        val name = obj.optString("name").trim()
+        if (code.isBlank() || name.isBlank()) continue
+        list.add(
+          RemoteCourierRecord(
+            code = code,
+            name = name,
+            trackingUrlTemplate = obj.optString("tracking_url_template").trim(),
+            logoUrl = obj.optString("logo_url").trim(),
+            helpline = obj.optString("helpline").trim(),
+            isCustom = obj.optBoolean("is_custom", false),
+            isActive = obj.optBoolean("is_active", true)
+          )
+        )
+      }
+      list
+    }
+  }
+
+  suspend fun fetchActiveCouponByCode(code: String): Result<Coupon?> = withContext(Dispatchers.IO) {
+    val cleanCode = code.trim().uppercase(Locale.ROOT)
+    if (cleanCode.isBlank()) return@withContext Result.success(null)
+    if (!config.isConfigured()) return@withContext Result.failure(IllegalStateException("Supabase not configured."))
+    if (isQuotaRestricted()) return@withContext Result.failure(SupabaseQuotaExceededException("Quota restricted"))
+    val tableName = schemaInfo.detectedCouponsTable.ifBlank { "coupons" }
+    val encoded = Uri.encode(cleanCode)
+    executePostgrestGetWithSelfHeal(
+      tableName = tableName,
+      queryParams = "select=*&code=eq.$encoded&limit=1"
+    ).mapCatching { bodyStr ->
+      val arr = JSONArray(bodyStr)
+      if (arr.length() == 0) null else parseCouponFromJson(arr.getJSONObject(0))
+    }
+  }
+
+  suspend fun deductProductStockSafe(productId: String, quantity: Int): Result<Boolean> = withContext(Dispatchers.IO) {
+    if (!config.isConfigured() || productId.isBlank() || quantity <= 0) {
+      return@withContext Result.success(false)
+    }
+    val bearer = resolveActiveUserAccessToken() ?: config.getAnonKey()
+    val params = JSONObject().apply {
+      put("p_product_id", productId.trim())
+      put("p_quantity", quantity)
+    }
+    executeRpcJson("deduct_product_stock_safe", params, bearer).map { obj ->
+      val rawVal = obj.opt("value")?.toString()
+      rawVal.equals("true", ignoreCase = true) || obj.optBoolean("deduct_product_stock_safe", false)
+    }
+  }
+
+  suspend fun decrementCouponUsage(code: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    val clean = code.trim().uppercase(Locale.ROOT)
+    if (!config.isConfigured() || clean.isBlank()) {
+      return@withContext Result.success(false)
+    }
+    val bearer = resolveActiveUserAccessToken() ?: config.getAnonKey()
+    val params = JSONObject().put("p_code", clean)
+    executeRpcJson("decrement_coupon_usage", params, bearer).map { obj ->
+      val rawVal = obj.opt("value")?.toString()
+      rawVal.equals("true", ignoreCase = true) || obj.optBoolean("decrement_coupon_usage", false)
+    }
+  }
+
+  suspend fun fetchCartItems(userId: String): Result<List<RemoteCartItemRecord>> = withContext(Dispatchers.IO) {
+    val cleanUid = userId.trim()
+    if (!config.isConfigured() || cleanUid.isBlank()) return@withContext Result.success(emptyList())
+    if (isQuotaRestricted()) return@withContext Result.failure(SupabaseQuotaExceededException("Quota restricted"))
+    executePostgrestGetWithSelfHeal(
+      tableName = "cart_items",
+      queryParams = "select=*&user_id=eq.${Uri.encode(cleanUid)}&order=added_at_ms.desc"
+    ).mapCatching { bodyStr ->
+      val arr = JSONArray(bodyStr)
+      val list = mutableListOf<RemoteCartItemRecord>()
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        list.add(
+          RemoteCartItemRecord(
+            id = obj.optString("id"),
+            userId = obj.optString("user_id", cleanUid),
+            productId = obj.optString("product_id"),
+            productNumericId = obj.optLong("product_numeric_id", 0L),
+            selectedSize = obj.optString("selected_size"),
+            selectedColor = obj.optString("selected_color"),
+            quantity = obj.optInt("quantity", 1).coerceAtLeast(1),
+            addedAtMs = obj.optLong("added_at_ms", System.currentTimeMillis())
+          )
+        )
+      }
+      list
+    }
+  }
+
+  suspend fun upsertCartItem(
+    userId: String,
+    productSupabaseId: String,
+    productNumericId: Long,
+    size: String,
+    color: String,
+    quantity: Int,
+    addedAtMs: Long = System.currentTimeMillis()
+  ): Result<Boolean> = withContext(Dispatchers.IO) {
+    val cleanUid = userId.trim()
+    if (!config.isConfigured() || cleanUid.isBlank()) return@withContext Result.success(false)
+    val bearer = resolveActiveUserAccessToken() ?: return@withContext Result.success(false)
+    val resolvedPid = productSupabaseId.ifBlank { productNumericId.toString() }
+    val rowId = "cart_${cleanUid}_${resolvedPid}_${size.trim()}_${color.trim()}".take(120)
+    val payload = JSONObject().apply {
+      put("id", rowId)
+      put("user_id", cleanUid)
+      put("product_id", resolvedPid)
+      put("product_numeric_id", productNumericId)
+      put("selected_size", size.trim())
+      put("selected_color", color.trim())
+      put("quantity", maxOf(1, quantity))
+      put("added_at_ms", addedAtMs)
+    }
+    executePostgrestUpsertWithSchemaFallback(
+      tableName = "cart_items",
+      onConflictColumn = "user_id,product_id,selected_size,selected_color",
+      payload = payload,
+      bearer = bearer,
+      preferReturnRepresentation = false,
+      protectedKeys = setOf("user_id", "product_id", "quantity")
+    ).map { true }
+  }
+
+  suspend fun deleteRemoteCartItem(
+    userId: String,
+    productSupabaseId: String,
+    size: String,
+    color: String
+  ): Result<Boolean> = withContext(Dispatchers.IO) {
+    val cleanUid = userId.trim()
+    if (!config.isConfigured() || cleanUid.isBlank()) return@withContext Result.success(false)
+    val bearer = resolveActiveUserAccessToken() ?: return@withContext Result.success(false)
+    val baseUrl = config.getSupabaseUrl()
+    val anonKey = config.getAnonKey()
+    val targetUrl = "$baseUrl/rest/v1/cart_items?user_id=eq.${Uri.encode(cleanUid)}&product_id=eq.${Uri.encode(productSupabaseId)}&selected_size=eq.${Uri.encode(size)}&selected_color=eq.${Uri.encode(color)}"
+    return@withContext try {
+      val req = Request.Builder()
+        .url(targetUrl)
+        .delete()
+        .addHeader("apikey", anonKey)
+        .addHeader("Authorization", "Bearer $bearer")
+        .build()
+      httpClient.newCall(req).execute().use { resp -> Result.success(resp.isSuccessful) }
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  suspend fun clearRemoteCart(userId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    val cleanUid = userId.trim()
+    if (!config.isConfigured() || cleanUid.isBlank()) return@withContext Result.success(false)
+    executePostgrestDeleteWithSelfHeal(
+      tableName = "cart_items",
+      matchColumn = "user_id",
+      matchValue = cleanUid
+    )
+  }
+
+  suspend fun fetchWishlistItems(userId: String): Result<List<RemoteWishlistItemRecord>> = withContext(Dispatchers.IO) {
+    val cleanUid = userId.trim()
+    if (!config.isConfigured() || cleanUid.isBlank()) return@withContext Result.success(emptyList())
+    if (isQuotaRestricted()) return@withContext Result.failure(SupabaseQuotaExceededException("Quota restricted"))
+    executePostgrestGetWithSelfHeal(
+      tableName = "wishlist_items",
+      queryParams = "select=*&user_id=eq.${Uri.encode(cleanUid)}&order=added_at_ms.desc"
+    ).mapCatching { bodyStr ->
+      val arr = JSONArray(bodyStr)
+      val list = mutableListOf<RemoteWishlistItemRecord>()
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        list.add(
+          RemoteWishlistItemRecord(
+            id = obj.optString("id"),
+            userId = obj.optString("user_id", cleanUid),
+            productId = obj.optString("product_id"),
+            productNumericId = obj.optLong("product_numeric_id", 0L),
+            addedAtMs = obj.optLong("added_at_ms", System.currentTimeMillis())
+          )
+        )
+      }
+      list
+    }
+  }
+
+  suspend fun upsertWishlistItem(
+    userId: String,
+    productSupabaseId: String,
+    productNumericId: Long,
+    addedAtMs: Long = System.currentTimeMillis()
+  ): Result<Boolean> = withContext(Dispatchers.IO) {
+    val cleanUid = userId.trim()
+    if (!config.isConfigured() || cleanUid.isBlank()) return@withContext Result.success(false)
+    val bearer = resolveActiveUserAccessToken() ?: return@withContext Result.success(false)
+    val resolvedPid = productSupabaseId.ifBlank { productNumericId.toString() }
+    val rowId = "wish_${cleanUid}_${resolvedPid}".take(120)
+    val payload = JSONObject().apply {
+      put("id", rowId)
+      put("user_id", cleanUid)
+      put("product_id", resolvedPid)
+      put("product_numeric_id", productNumericId)
+      put("added_at_ms", addedAtMs)
+    }
+    executePostgrestUpsertWithSchemaFallback(
+      tableName = "wishlist_items",
+      onConflictColumn = "user_id,product_id",
+      payload = payload,
+      bearer = bearer,
+      preferReturnRepresentation = false,
+      protectedKeys = setOf("user_id", "product_id")
+    ).map { true }
+  }
+
+  suspend fun deleteRemoteWishlistItem(
+    userId: String,
+    productSupabaseId: String
+  ): Result<Boolean> = withContext(Dispatchers.IO) {
+    val cleanUid = userId.trim()
+    if (!config.isConfigured() || cleanUid.isBlank()) return@withContext Result.success(false)
+    val bearer = resolveActiveUserAccessToken() ?: return@withContext Result.success(false)
+    val baseUrl = config.getSupabaseUrl()
+    val anonKey = config.getAnonKey()
+    val targetUrl = "$baseUrl/rest/v1/wishlist_items?user_id=eq.${Uri.encode(cleanUid)}&product_id=eq.${Uri.encode(productSupabaseId)}"
+    return@withContext try {
+      val req = Request.Builder()
+        .url(targetUrl)
+        .delete()
+        .addHeader("apikey", anonKey)
+        .addHeader("Authorization", "Bearer $bearer")
+        .build()
+      httpClient.newCall(req).execute().use { resp -> Result.success(resp.isSuccessful) }
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  suspend fun fetchSavedAddress(userUid: String): Result<SavedAddress?> = withContext(Dispatchers.IO) {
+    val cleanUid = userUid.trim()
+    if (!config.isConfigured() || cleanUid.isBlank()) return@withContext Result.success(null)
+    if (isQuotaRestricted()) return@withContext Result.failure(SupabaseQuotaExceededException("Quota restricted"))
+    executePostgrestGetWithSelfHeal(
+      tableName = "saved_addresses",
+      queryParams = "select=*&user_uid=eq.${Uri.encode(cleanUid)}&limit=1"
+    ).mapCatching { bodyStr ->
+      val arr = JSONArray(bodyStr)
+      if (arr.length() == 0) {
+        null
+      } else {
+        val obj = arr.getJSONObject(0)
+        SavedAddress(
+          userUid = obj.optString("user_uid", cleanUid),
+          fullName = obj.optString("full_name"),
+          phone = obj.optString("phone"),
+          email = obj.optString("email"),
+          address = obj.optString("address"),
+          city = obj.optString("city").ifBlank { "Karachi" },
+          area = obj.optString("area"),
+          postalCode = obj.optString("postal_code"),
+          isDefault = obj.optBoolean("is_default", true),
+          updatedAt = obj.optLong("updated_at_ms", System.currentTimeMillis())
+        )
+      }
+    }
+  }
+
+  suspend fun upsertSavedAddress(address: SavedAddress): Result<Boolean> = withContext(Dispatchers.IO) {
+    val cleanUid = address.userUid.trim()
+    if (!config.isConfigured() || cleanUid.isBlank()) return@withContext Result.success(false)
+    val bearer = resolveActiveUserAccessToken() ?: return@withContext Result.success(false)
+    val payload = JSONObject().apply {
+      put("user_uid", cleanUid)
+      put("full_name", address.fullName.trim())
+      put("phone", address.phone.trim())
+      put("email", address.email.trim().lowercase(Locale.ROOT))
+      put("address", address.address.trim())
+      put("city", address.city.trim().ifBlank { "Karachi" })
+      put("area", address.area.trim())
+      put("postal_code", address.postalCode.trim())
+      put("is_default", address.isDefault)
+      put("updated_at_ms", address.updatedAt)
+    }
+    executePostgrestUpsertWithSchemaFallback(
+      tableName = "saved_addresses",
+      onConflictColumn = "user_uid",
+      payload = payload,
+      bearer = bearer,
+      preferReturnRepresentation = false,
+      protectedKeys = setOf("user_uid")
+    ).map { true }
+  }
+
+  suspend fun fetchProductAlerts(userUid: String): Result<List<ProductAlert>> = withContext(Dispatchers.IO) {
+    val cleanUid = userUid.trim()
+    if (!config.isConfigured() || cleanUid.isBlank()) return@withContext Result.success(emptyList())
+    if (isQuotaRestricted()) return@withContext Result.failure(SupabaseQuotaExceededException("Quota restricted"))
+    executePostgrestGetWithSelfHeal(
+      tableName = "product_alerts",
+      queryParams = "select=*&user_uid=eq.${Uri.encode(cleanUid)}&order=created_at_ms.desc"
+    ).mapCatching { bodyStr ->
+      val arr = JSONArray(bodyStr)
+      val list = mutableListOf<ProductAlert>()
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        list.add(
+          ProductAlert(
+            id = stableNumericId(obj.optString("id")),
+            productId = obj.optLong("product_numeric_id", 0L),
+            productName = obj.optString("product_name"),
+            userUid = obj.optString("user_uid", cleanUid),
+            alertType = obj.optString("alert_type", "PRICE_DROP"),
+            targetPrice = obj.optDouble("target_price", 0.0),
+            currentPrice = obj.optDouble("current_price", 0.0),
+            createdAt = obj.optLong("created_at_ms", System.currentTimeMillis()),
+            isActive = obj.optBoolean("is_active", true)
+          )
+        )
+      }
+      list
+    }
+  }
+
+  suspend fun upsertProductAlert(
+    alert: ProductAlert,
+    productSupabaseId: String = ""
+  ): Result<Boolean> = withContext(Dispatchers.IO) {
+    val cleanUid = alert.userUid.trim()
+    if (!config.isConfigured() || cleanUid.isBlank()) return@withContext Result.success(false)
+    val bearer = resolveActiveUserAccessToken() ?: return@withContext Result.success(false)
+    val resolvedPid = productSupabaseId.ifBlank { alert.productId.toString() }
+    val rowId = "alert_${cleanUid}_${resolvedPid}_${alert.alertType}".take(120)
+    val payload = JSONObject().apply {
+      put("id", rowId)
+      put("user_uid", cleanUid)
+      put("product_id", resolvedPid)
+      put("product_numeric_id", alert.productId)
+      put("product_name", alert.productName)
+      put("alert_type", alert.alertType)
+      put("target_price", alert.targetPrice)
+      put("current_price", alert.currentPrice)
+      put("is_active", alert.isActive)
+      put("created_at_ms", alert.createdAt)
+    }
+    executePostgrestUpsertWithSchemaFallback(
+      tableName = "product_alerts",
+      onConflictColumn = "user_uid,product_id,alert_type",
+      payload = payload,
+      bearer = bearer,
+      preferReturnRepresentation = false,
+      protectedKeys = setOf("user_uid", "product_id", "alert_type")
+    ).map { true }
+  }
+
+  suspend fun deleteRemoteProductAlert(
+    userUid: String,
+    productSupabaseId: String,
+    alertType: String
+  ): Result<Boolean> = withContext(Dispatchers.IO) {
+    val cleanUid = userUid.trim()
+    if (!config.isConfigured() || cleanUid.isBlank()) return@withContext Result.success(false)
+    val bearer = resolveActiveUserAccessToken() ?: return@withContext Result.success(false)
+    val baseUrl = config.getSupabaseUrl()
+    val anonKey = config.getAnonKey()
+    val targetUrl = "$baseUrl/rest/v1/product_alerts?user_uid=eq.${Uri.encode(cleanUid)}&product_id=eq.${Uri.encode(productSupabaseId)}&alert_type=eq.${Uri.encode(alertType)}"
+    return@withContext try {
+      val req = Request.Builder()
+        .url(targetUrl)
+        .delete()
+        .addHeader("apikey", anonKey)
+        .addHeader("Authorization", "Bearer $bearer")
+        .build()
+      httpClient.newCall(req).execute().use { resp -> Result.success(resp.isSuccessful) }
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
   private fun executePostgrestGetWithSelfHeal(
     tableName: String,
     queryParams: String = "select=*"
@@ -3313,7 +3311,7 @@ class SupabaseClient(private val config: SupabaseConfig) {
     val url = config.getSupabaseUrl()
     val anonKey = config.getAnonKey()
     var activeBearer = resolveActiveUserAccessToken() ?: anonKey
-    var healAttempted = false
+    var tokenRefreshed = false
     var networkRetried = false
 
     while (true) {
@@ -3331,24 +3329,11 @@ class SupabaseClient(private val config: SupabaseConfig) {
             return Result.success(bodyStr)
           }
 
-          if (!healAttempted && (isMissingTableError(resp.code, bodyStr) || isRlsOrPermissionError(resp.code, bodyStr))) {
-            healAttempted = true
-            val wasMissing = isMissingTableError(resp.code, bodyStr)
-            if (!wasMissing) {
-              activeBearer = refreshAuthTokenSync() ?: activeBearer
-            }
-            val healRes = invokeAutoMigrateAndHealBlocking(
-              reason = if (wasMissing) "pgrst205_read_$tableName" else "rls_read_$tableName",
-              force = true
-            )
-            if (healRes.isSuccess) {
-              _selfHealingStatus.update {
-                if (wasMissing) {
-                  it.copy(healedPgrst205Count = it.healedPgrst205Count + 1)
-                } else {
-                  it.copy(healedRls42501Count = it.healedRls42501Count + 1)
-                }
-              }
+          if (!tokenRefreshed && isRlsOrPermissionError(resp.code, bodyStr)) {
+            tokenRefreshed = true
+            val refreshed = refreshAuthTokenSync()
+            if (!refreshed.isNullOrBlank() && refreshed != activeBearer) {
+              activeBearer = refreshed
               continue
             }
           }
@@ -3369,7 +3354,6 @@ class SupabaseClient(private val config: SupabaseConfig) {
       } catch (io: IOException) {
         if (!networkRetried) {
           networkRetried = true
-          _selfHealingStatus.update { it.copy(healedNetworkRetryCount = it.healedNetworkRetryCount + 1) }
           try {
             Thread.sleep(300L)
           } catch (_: InterruptedException) {}
@@ -3390,7 +3374,7 @@ class SupabaseClient(private val config: SupabaseConfig) {
     val url = config.getSupabaseUrl()
     val anonKey = config.getAnonKey()
     var activeBearer = resolveActiveUserAccessToken() ?: anonKey
-    var healAttempted = false
+    var tokenRefreshed = false
     var networkRetried = false
 
     while (true) {
@@ -3408,35 +3392,12 @@ class SupabaseClient(private val config: SupabaseConfig) {
             return Result.success(true)
           }
 
-          if (!healAttempted && (isMissingTableError(resp.code, err) || isRlsOrPermissionError(resp.code, err))) {
-            healAttempted = true
-            val wasRls = isRlsOrPermissionError(resp.code, err)
-            if (wasRls) {
-              activeBearer = refreshAuthTokenSync() ?: activeBearer
-            }
-            val healRes = invokeAutoMigrateAndHealBlocking(
-              reason = if (wasRls) "rls_delete_$tableName" else "pgrst205_delete_$tableName",
-              force = true
-            )
-            if (healRes.isSuccess) {
-              _selfHealingStatus.update {
-                if (wasRls) it.copy(healedRls42501Count = it.healedRls42501Count + 1)
-                else it.copy(healedPgrst205Count = it.healedPgrst205Count + 1)
-              }
+          if (!tokenRefreshed && isRlsOrPermissionError(resp.code, err)) {
+            tokenRefreshed = true
+            val refreshed = refreshAuthTokenSync()
+            if (!refreshed.isNullOrBlank() && refreshed != activeBearer) {
+              activeBearer = refreshed
               continue
-            }
-          }
-
-          if (isRlsOrPermissionError(resp.code, err)) {
-            val proxyRes = invokeAdminMutateBlocking(
-              tableName = tableName,
-              operation = "delete",
-              matchColumn = matchColumn,
-              matchValue = matchValue
-            )
-            if (proxyRes.isSuccess) {
-              _selfHealingStatus.update { it.copy(healedRls42501Count = it.healedRls42501Count + 1) }
-              return Result.success(true)
             }
           }
 
@@ -3446,7 +3407,6 @@ class SupabaseClient(private val config: SupabaseConfig) {
       } catch (io: IOException) {
         if (!networkRetried) {
           networkRetried = true
-          _selfHealingStatus.update { it.copy(healedNetworkRetryCount = it.healedNetworkRetryCount + 1) }
           try {
             Thread.sleep(300L)
           } catch (_: InterruptedException) {}
@@ -3461,10 +3421,11 @@ class SupabaseClient(private val config: SupabaseConfig) {
 
   private fun executePostgrestUpsertWithSchemaFallback(
     tableName: String,
-    onConflictColumn: String,
+    onConflictColumn: String?,
     payload: JSONObject,
     bearer: String,
     preferReturnRepresentation: Boolean,
+    useMergeDuplicates: Boolean = true,
     protectedKeys: Set<String> = setOf("id"),
     columnAliases: Map<String, String> = emptyMap(),
     maxStrips: Int = 12
@@ -3472,7 +3433,8 @@ class SupabaseClient(private val config: SupabaseConfig) {
     val url = config.getSupabaseUrl()
     val anonKey = config.getAnonKey()
     var activeBearer = bearer
-    var working = JSONObject(payload.toString())
+    var returnRep = preferReturnRepresentation
+    val working = JSONObject(payload.toString())
 
     fun applyKnownColumnTrimming(target: JSONObject) {
       val liveCols = schemaInfo.tableColumns[tableName].orEmpty().toSet()
@@ -3496,23 +3458,30 @@ class SupabaseClient(private val config: SupabaseConfig) {
     }
     applyKnownColumnTrimming(working)
 
-    val preferHeader = if (preferReturnRepresentation) {
-      "resolution=merge-duplicates,return=representation"
-    } else {
-      "resolution=merge-duplicates,return=minimal"
-    }
-
     val attemptedAliases = mutableSetOf<String>()
     var strips = 0
-    var pgrst205HealAttempted = false
-    var pgrst204HealAttempted = false
-    var rlsHealAttempted = false
+    var tokenRefreshed = false
+    var minimalReturnFallbackAttempted = false
     var networkRetried = false
+
+    val conflictCol = onConflictColumn?.takeIf { it.isNotBlank() && useMergeDuplicates }
+    val targetUrl = if (conflictCol != null) {
+      "$url/rest/v1/$tableName?on_conflict=$conflictCol"
+    } else {
+      "$url/rest/v1/$tableName"
+    }
 
     while (true) {
       try {
+        val preferHeader = when {
+          useMergeDuplicates && returnRep -> "resolution=merge-duplicates,return=representation"
+          useMergeDuplicates -> "resolution=merge-duplicates,return=minimal"
+          returnRep -> "return=representation"
+          else -> "return=minimal"
+        }
+
         val req = Request.Builder()
-          .url("$url/rest/v1/$tableName?on_conflict=$onConflictColumn")
+          .url(targetUrl)
           .post(working.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
           .addHeader("Content-Type", "application/json")
           .addHeader("apikey", anonKey)
@@ -3527,46 +3496,27 @@ class SupabaseClient(private val config: SupabaseConfig) {
           }
 
           if (isMissingTableError(resp.code, bodyStr)) {
-            if (!pgrst205HealAttempted) {
-              pgrst205HealAttempted = true
-              val healRes = invokeAutoMigrateAndHealBlocking(reason = "pgrst205_upsert_$tableName", force = true)
-              if (healRes.isSuccess) {
-                working = JSONObject(payload.toString())
-                applyKnownColumnTrimming(working)
-                _selfHealingStatus.update { it.copy(healedPgrst205Count = it.healedPgrst205Count + 1) }
-                Log.i(TAG, "Auto-healed missing table '$tableName' (PGRST205); retrying upsert automatically")
-                continue
-              }
-            }
             return Result.failure(
               SupabaseTableMissingException(
                 tableName,
-                "Table '$tableName' is temporarily unavailable in Supabase schema cache (PGRST205 HTTP ${resp.code}). Auto-recovery will retry once the server migration endpoint is active."
+                "Table '$tableName' is temporarily unavailable in Supabase schema cache (PGRST205 HTTP ${resp.code})."
               )
             )
           }
 
           if (isRlsOrPermissionError(resp.code, bodyStr)) {
-            if (!rlsHealAttempted) {
-              rlsHealAttempted = true
-              activeBearer = refreshAuthTokenSync() ?: activeBearer
-              val healRes = invokeAutoMigrateAndHealBlocking(reason = "rls_42501_upsert_$tableName", force = true)
-              if (healRes.isSuccess) {
-                _selfHealingStatus.update { it.copy(healedRls42501Count = it.healedRls42501Count + 1) }
-                Log.i(TAG, "Auto-healed RLS policy on '$tableName' (42501); retrying upsert automatically")
+            if (!useMergeDuplicates && returnRep && !minimalReturnFallbackAttempted) {
+              minimalReturnFallbackAttempted = true
+              returnRep = false
+              continue
+            }
+            if (!tokenRefreshed) {
+              tokenRefreshed = true
+              val refreshed = refreshAuthTokenSync()
+              if (!refreshed.isNullOrBlank() && refreshed != activeBearer) {
+                activeBearer = refreshed
                 continue
               }
-            }
-            // If direct PostgREST still returns 42501/403, try authenticated server-side Edge Function admin proxy
-            val proxyRes = invokeAdminMutateBlocking(
-              tableName = tableName,
-              operation = "upsert",
-              payload = working,
-              onConflictColumn = onConflictColumn
-            )
-            if (proxyRes.isSuccess) {
-              _selfHealingStatus.update { it.copy(healedRls42501Count = it.healedRls42501Count + 1) }
-              return proxyRes
             }
             checkAndRecordQuotaRestriction(resp.code, bodyStr)
             return Result.failure(Exception("Supabase $tableName RLS permission error HTTP ${resp.code}: $bodyStr"))
@@ -3578,16 +3528,6 @@ class SupabaseClient(private val config: SupabaseConfig) {
             null
           }
           if (missingCol != null) {
-            if (!pgrst204HealAttempted) {
-              pgrst204HealAttempted = true
-              val healRes = invokeAutoMigrateAndHealBlocking(reason = "pgrst204_${tableName}_$missingCol", force = true)
-              if (healRes.isSuccess) {
-                working = JSONObject(payload.toString())
-                applyKnownColumnTrimming(working)
-                _selfHealingStatus.update { it.copy(healedPgrst204Count = it.healedPgrst204Count + 1) }
-                continue
-              }
-            }
             if (missingCol !in protectedKeys && working.has(missingCol) && strips < maxStrips) {
               val valBackup = working.get(missingCol)
               working.remove(missingCol)
@@ -3597,7 +3537,6 @@ class SupabaseClient(private val config: SupabaseConfig) {
                 working.put(alias, valBackup)
               }
               strips++
-              _selfHealingStatus.update { it.copy(healedPgrst204Count = it.healedPgrst204Count + 1) }
               Log.w(TAG, "Auto-adapted '$missingCol' column for $tableName payload and retrying (PGRST204 fallback #$strips)")
               continue
             }
@@ -3609,7 +3548,6 @@ class SupabaseClient(private val config: SupabaseConfig) {
       } catch (io: IOException) {
         if (!networkRetried) {
           networkRetried = true
-          _selfHealingStatus.update { it.copy(healedNetworkRetryCount = it.healedNetworkRetryCount + 1) }
           try {
             Thread.sleep(300L)
           } catch (_: InterruptedException) {}
@@ -3635,7 +3573,7 @@ class SupabaseClient(private val config: SupabaseConfig) {
     val url = config.getSupabaseUrl()
     val anonKey = config.getAnonKey()
     var activeBearer = bearer
-    var working = JSONObject(payload.toString())
+    val working = JSONObject(payload.toString())
 
     fun applyKnownColumnTrimming(target: JSONObject) {
       val liveCols = schemaInfo.tableColumns[tableName].orEmpty().toSet()
@@ -3661,9 +3599,7 @@ class SupabaseClient(private val config: SupabaseConfig) {
 
     val attemptedAliases = mutableSetOf<String>()
     var strips = 0
-    var pgrst205HealAttempted = false
-    var pgrst204HealAttempted = false
-    var rlsHealAttempted = false
+    var tokenRefreshed = false
     var networkRetried = false
 
     while (true) {
@@ -3683,16 +3619,6 @@ class SupabaseClient(private val config: SupabaseConfig) {
           }
 
           if (isMissingTableError(resp.code, bodyStr)) {
-            if (!pgrst205HealAttempted) {
-              pgrst205HealAttempted = true
-              val healRes = invokeAutoMigrateAndHealBlocking(reason = "pgrst205_patch_$tableName", force = true)
-              if (healRes.isSuccess) {
-                working = JSONObject(payload.toString())
-                applyKnownColumnTrimming(working)
-                _selfHealingStatus.update { it.copy(healedPgrst205Count = it.healedPgrst205Count + 1) }
-                continue
-              }
-            }
             return Result.failure(
               SupabaseTableMissingException(
                 tableName,
@@ -3702,25 +3628,13 @@ class SupabaseClient(private val config: SupabaseConfig) {
           }
 
           if (isRlsOrPermissionError(resp.code, bodyStr)) {
-            if (!rlsHealAttempted) {
-              rlsHealAttempted = true
-              activeBearer = refreshAuthTokenSync() ?: activeBearer
-              val healRes = invokeAutoMigrateAndHealBlocking(reason = "rls_42501_patch_$tableName", force = true)
-              if (healRes.isSuccess) {
-                _selfHealingStatus.update { it.copy(healedRls42501Count = it.healedRls42501Count + 1) }
+            if (!tokenRefreshed) {
+              tokenRefreshed = true
+              val refreshed = refreshAuthTokenSync()
+              if (!refreshed.isNullOrBlank() && refreshed != activeBearer) {
+                activeBearer = refreshed
                 continue
               }
-            }
-            val proxyRes = invokeAdminMutateBlocking(
-              tableName = tableName,
-              operation = "patch",
-              payload = working,
-              matchColumn = matchColumn,
-              matchValue = matchValue
-            )
-            if (proxyRes.isSuccess) {
-              _selfHealingStatus.update { it.copy(healedRls42501Count = it.healedRls42501Count + 1) }
-              return proxyRes
             }
             checkAndRecordQuotaRestriction(resp.code, bodyStr)
             return Result.failure(Exception("Supabase $tableName patch RLS HTTP ${resp.code}: $bodyStr"))
@@ -3732,16 +3646,6 @@ class SupabaseClient(private val config: SupabaseConfig) {
             null
           }
           if (missingCol != null) {
-            if (!pgrst204HealAttempted) {
-              pgrst204HealAttempted = true
-              val healRes = invokeAutoMigrateAndHealBlocking(reason = "pgrst204_patch_${tableName}_$missingCol", force = true)
-              if (healRes.isSuccess) {
-                working = JSONObject(payload.toString())
-                applyKnownColumnTrimming(working)
-                _selfHealingStatus.update { it.copy(healedPgrst204Count = it.healedPgrst204Count + 1) }
-                continue
-              }
-            }
             if (missingCol !in protectedKeys && working.has(missingCol) && strips < maxStrips) {
               val valBackup = working.get(missingCol)
               working.remove(missingCol)
@@ -3751,7 +3655,6 @@ class SupabaseClient(private val config: SupabaseConfig) {
                 working.put(alias, valBackup)
               }
               strips++
-              _selfHealingStatus.update { it.copy(healedPgrst204Count = it.healedPgrst204Count + 1) }
               continue
             }
           }
@@ -3762,7 +3665,6 @@ class SupabaseClient(private val config: SupabaseConfig) {
       } catch (io: IOException) {
         if (!networkRetried) {
           networkRetried = true
-          _selfHealingStatus.update { it.copy(healedNetworkRetryCount = it.healedNetworkRetryCount + 1) }
           try {
             Thread.sleep(300L)
           } catch (_: InterruptedException) {}

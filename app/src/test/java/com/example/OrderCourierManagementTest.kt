@@ -19,7 +19,6 @@ import com.example.data.model.CustomerOrder
 import com.example.data.model.OrderItem
 import com.example.data.model.OrderStatus
 import com.example.data.model.Product
-import com.example.data.model.User
 import com.example.data.repository.ArshadRepository
 import com.example.util.CourierTrackingUtils
 import com.example.util.PdfInvoiceGenerator
@@ -239,11 +238,8 @@ class OrderCourierManagementTest {
   }
 
   @Test
-  fun `repository enforces admin role for courier updates and preserves blank courier on new order`() = runTest {
+  fun `repository preserves blank courier and tracking fields on customer placeOrder`() = runTest {
     val repo = ArshadRepository(db, context)
-
-    val customer = User(id = 2L, uid = "cust_1", email = "cust@example.com", username = "Customer", role = "customer")
-    val admin = User(id = 1L, uid = "admin_1", email = "info@arshadcollection.store", username = "Admin", role = "admin")
 
     db.productDao().insertProduct(
       ProductEntity(
@@ -260,7 +256,7 @@ class OrderCourierManagementTest {
     )
 
     val placed = repo.placeOrder(
-      userId = customer.uid,
+      userId = "cust_1",
       customerName = "Zainab Malik",
       phone = "03005556677",
       email = "zainab@example.com",
@@ -293,28 +289,6 @@ class OrderCourierManagementTest {
     assertEquals("", placed.courier)
     assertEquals("", placed.trackingNumber)
     assertEquals("", placed.trackingUrl)
-
-    val unauthorized = repo.updateOrderCourierDetails(
-      orderId = placed.id,
-      courier = "TCS",
-      trackingNumber = "TCS-112233",
-      trackingUrl = "www.tcsexpress.com/track/",
-      actingUser = customer
-    )
-    assertTrue("Non-admin must be rejected", unauthorized.isFailure)
-
-    val authorized = repo.updateOrderCourierDetails(
-      orderId = placed.id,
-      courier = "TCS",
-      trackingNumber = "TCS-112233",
-      trackingUrl = "www.tcsexpress.com/track/",
-      orderStatus = OrderStatus.SHIPPED,
-      actingUser = admin
-    ).getOrThrow()
-
-    assertEquals("TCS", authorized.courier)
-    assertEquals("TCS-112233", authorized.trackingNumber)
-    assertEquals("https://www.tcsexpress.com/track/", authorized.trackingUrl)
-    assertEquals(OrderStatus.SHIPPED, authorized.orderStatus)
+    assertEquals(OrderStatus.PENDING, placed.orderStatus)
   }
 }

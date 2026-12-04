@@ -44,11 +44,14 @@ fun OrderConfirmationScreen(
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .background(BlackMain),
+        .background(PureWhite),
       contentAlignment = Alignment.Center
     ) {
-      Button(onClick = onContinueShopping) {
-        Text("Back to Home")
+      Button(
+        onClick = onContinueShopping,
+        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = PureBlack)
+      ) {
+        Text("Back to Home", fontWeight = FontWeight.Bold)
       }
     }
     return
@@ -86,14 +89,14 @@ fun OrderConfirmationScreen(
           modifier = Modifier
             .size(80.dp)
             .clip(CircleShape)
-            .background(GreenStock.copy(alpha = 0.15f))
-            .border(2.dp, GreenStock, CircleShape),
+            .background(Color(0xFFECFDF5))
+            .border(2.dp, Color(0xFF10B981), CircleShape),
           contentAlignment = Alignment.Center
         ) {
           Icon(
             imageVector = Icons.Default.Check,
             contentDescription = "Success",
-            tint = GreenStock,
+            tint = Color(0xFF059669),
             modifier = Modifier.size(44.dp)
           )
         }
@@ -103,14 +106,14 @@ fun OrderConfirmationScreen(
           style = MaterialTheme.typography.headlineMedium,
           fontFamily = FontFamily.Serif,
           fontWeight = FontWeight.Bold,
-          color = Color.White,
+          color = PureBlack,
           textAlign = TextAlign.Center
         )
 
         Text(
           text = "Your order #${order.orderNumber} has been received and is being prepared for dispatch.",
           style = MaterialTheme.typography.bodyMedium,
-          color = TextSecondaryDark,
+          color = TextSecondaryLight,
           textAlign = TextAlign.Center
         )
       }
@@ -119,7 +122,7 @@ fun OrderConfirmationScreen(
     if (!spinRedeemWarning.isNullOrBlank()) {
       item {
         Surface(
-          color = OrangeWarning.copy(alpha = 0.14f),
+          color = Color(0xFFFFF7ED),
           shape = RoundedCornerShape(12.dp),
           border = androidx.compose.foundation.BorderStroke(1.dp, OrangeWarning),
           modifier = Modifier.fillMaxWidth()
@@ -132,19 +135,19 @@ fun OrderConfirmationScreen(
             Icon(
               imageVector = Icons.Default.Warning,
               contentDescription = "Coupon Notice",
-              tint = OrangeWarning,
+              tint = Color(0xFFC2410C),
               modifier = Modifier.size(20.dp)
             )
             Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = spinRedeemWarning ?: "",
-                color = Color.White,
+                color = PureBlack,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
               )
               Text(
                 text = "Support: 0341-3399629 • info@arshadcollection.store",
-                color = GoldPrimary,
+                color = GoldDark,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold
               )
@@ -158,8 +161,8 @@ fun OrderConfirmationScreen(
     item {
       Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = BlackCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
+        colors = CardDefaults.cardColors(containerColor = PureWhite),
+        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.6f)),
         shape = RoundedCornerShape(14.dp)
       ) {
         Column(
@@ -177,17 +180,17 @@ fun OrderConfirmationScreen(
             ) {
               ArshadBrandLogo(size = 36)
               Column {
-                Text("ARSHAD COLLECTION™", fontWeight = FontWeight.Bold, color = GoldPrimary, fontSize = 12.sp)
-                Text("Official Order Receipt", color = TextSecondaryDark, fontSize = 10.sp)
+                Text("ARSHAD COLLECTION™", fontWeight = FontWeight.Bold, color = GoldDark, fontSize = 12.sp)
+                Text("Official Order Receipt", color = TextSecondaryLight, fontSize = 10.sp)
               }
             }
             Column(horizontalAlignment = Alignment.End) {
-              Text("ORDER #", fontWeight = FontWeight.Bold, color = GoldPrimary, fontSize = 11.sp)
-              Text(order.orderNumber, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+              Text("ORDER #", fontWeight = FontWeight.Bold, color = GoldDark, fontSize = 11.sp)
+              Text(order.orderNumber, color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
           }
 
-          Divider(color = BlackDivider)
+          HorizontalDivider(color = LightDivider)
 
           SummaryRow("Customer Name", order.customerName)
           SummaryRow("Phone Number", order.phone)
@@ -197,13 +200,13 @@ fun OrderConfirmationScreen(
           SummaryRow("Shipping City", order.city)
           SummaryRow("Delivery Address", order.shippingAddress)
           if (order.trackingNumber.isNotBlank()) {
-            SummaryRow("Tracking ID", order.trackingNumber, valueColor = GoldWarm)
+            SummaryRow("Tracking ID", order.trackingNumber, valueColor = GoldDark)
           }
           SummaryRow("Payment Method", order.paymentMethod)
 
-          Divider(color = BlackDivider)
+          HorizontalDivider(color = LightDivider)
 
-          Text("Purchased Items (${order.items.size}):", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+          Text("Purchased Items (${order.items.size}):", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 13.sp)
 
           order.items.forEach { item ->
             Row(
@@ -212,43 +215,44 @@ fun OrderConfirmationScreen(
             ) {
               Text(
                 text = "${item.quantity}x ${item.productName}${if (item.size.isNotBlank()) " (${item.size})" else ""}",
-                color = TextSecondaryDark,
+                color = TextSecondaryLight,
                 fontSize = 12.sp,
                 modifier = Modifier.weight(1f),
                 maxLines = 1
               )
               Text(
                 text = CurrencyFormatter.format(item.totalPrice),
-                color = Color.White,
+                color = PureBlack,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
               )
             }
           }
 
-          Divider(color = BlackDivider)
+          HorizontalDivider(color = LightDivider)
 
           SummaryRow("Subtotal", CurrencyFormatter.format(order.subtotal))
           if (order.discount > 0) {
-            SummaryRow("Discount", "- ${CurrencyFormatter.format(order.discount)}", valueColor = GreenStock)
+            SummaryRow("Discount", "- ${CurrencyFormatter.format(order.discount)}", valueColor = Color(0xFF065F46))
           }
           SummaryRow("Delivery Fee", if (order.deliveryFee == 0.0) "FREE" else CurrencyFormatter.format(order.deliveryFee))
 
-          Divider(color = BlackDivider)
+          HorizontalDivider(color = LightDivider)
 
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
           ) {
-            Text("Total Amount", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            Text(CurrencyFormatter.format(order.total), color = GoldPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+            Text("Total Amount", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(CurrencyFormatter.format(order.total), color = GoldDark, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
           }
 
           if (order.email.isNotBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
             Surface(
-              color = Color(0xFF132B1B),
+              color = Color(0xFFECFDF5),
               shape = RoundedCornerShape(8.dp),
+              border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f)),
               modifier = Modifier.fillMaxWidth()
             ) {
               Row(
@@ -256,11 +260,11 @@ fun OrderConfirmationScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
               ) {
-                Icon(Icons.Default.Email, contentDescription = null, tint = GreenStock, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.Email, contentDescription = null, tint = Color(0xFF059669), modifier = Modifier.size(16.dp))
                 Text(
                   "Order receipt & details sent to ${order.email}",
                   style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                  color = Color(0xFF8CF49C)
+                  color = Color(0xFF065F46)
                 )
               }
             }
@@ -288,42 +292,6 @@ fun OrderConfirmationScreen(
         Icon(imageVector = Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(modifier = Modifier.width(8.dp))
         Text("Get WhatsApp Order Updates", fontWeight = FontWeight.Bold)
-      }
-    }
-
-    // 4. Track Order / Continue Shopping
-    item {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-      ) {
-        OutlinedButton(
-          onClick = {
-            viewModel.selectOrder(order)
-          },
-          modifier = Modifier
-            .weight(1f)
-            .height(48.dp),
-          shape = RoundedCornerShape(10.dp),
-          border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary),
-          colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldPrimary)
-        ) {
-          Text("Order Details", fontWeight = FontWeight.Bold)
-        }
-
-        Button(
-          onClick = onContinueShopping,
-          modifier = Modifier
-            .weight(1f)
-            .height(48.dp),
-          shape = RoundedCornerShape(10.dp),
-          colors = ButtonDefaults.buttonColors(
-            containerColor = GoldPrimary,
-            contentColor = BlackMain
-          )
-        ) {
-          Text("Continue Shopping", fontWeight = FontWeight.Bold)
-        }
       }
     }
   }

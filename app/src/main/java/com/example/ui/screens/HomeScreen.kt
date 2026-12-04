@@ -39,13 +39,15 @@ import com.example.data.model.Product
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ShopViewModel
+import com.google.android.gms.ads.nativead.NativeAd
 
 @Composable
 fun HomeScreen(
   viewModel: ShopViewModel,
   onProductClick: (Product) -> Unit,
   onCategoryClick: (Category) -> Unit,
-  onViewAllClick: (String) -> Unit
+  onViewAllClick: (String) -> Unit,
+  nativeAdOverride: NativeAd? = null
 ) {
   val allProducts by viewModel.allProducts.collectAsState()
   val categories by viewModel.categories.collectAsState()
@@ -58,6 +60,13 @@ fun HomeScreen(
   val wishlistItems by viewModel.wishlistItems.collectAsState()
   val recentlyViewed by viewModel.recentlyViewed.collectAsState()
   val flashSaleSeconds by viewModel.flashSaleSecondsLeft.collectAsState()
+  val appSettings by viewModel.appSettings.collectAsState()
+  val loadedNativeAd = if (nativeAdOverride == null) {
+    rememberArshadNativeAd()
+  } else {
+    null
+  }
+  val activeNativeAd = nativeAdOverride ?: loadedNativeAd
 
   val wishlistedIds = remember(wishlistItems) { wishlistItems.map { it.product.id }.toSet() }
 
@@ -69,7 +78,7 @@ fun HomeScreen(
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
-      .background(MaterialTheme.colorScheme.background),
+      .background(PureWhite),
     contentPadding = PaddingValues(bottom = 90.dp),
     verticalArrangement = Arrangement.spacedBy(24.dp)
   ) {
@@ -80,8 +89,8 @@ fun HomeScreen(
           .fillMaxWidth()
           .padding(horizontal = 16.dp, vertical = 4.dp)
           .clip(RoundedCornerShape(12.dp))
-          .background(BlackSurfaceVariant)
-          .border(1.dp, BlackCardBorder, RoundedCornerShape(12.dp))
+          .background(LightSurfaceVariant)
+          .border(1.dp, LightCardBorder, RoundedCornerShape(12.dp))
           .clickable {
             viewModel.selectedTab.value = 2 // Switch to Search tab
           }
@@ -100,7 +109,7 @@ fun HomeScreen(
           Text(
             text = "Search Shalwar Kameez, Bedsheets, Crockery...",
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondaryDark,
+            color = TextSecondaryLight,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
@@ -177,7 +186,7 @@ fun HomeScreen(
               shape = RoundedCornerShape(4.dp)
             ) {
               Text(
-                text = "FESTIVE SALE",
+                text = if (activeBanner != null) "FEATURED" else "ARSHAD COLLECTION",
                 color = BlackMain,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -186,7 +195,7 @@ fun HomeScreen(
             }
 
             Text(
-              text = activeBanner?.title ?: "Festive Luxury Collection",
+              text = activeBanner?.title?.takeIf { it.isNotBlank() } ?: "Arshad Collection",
               style = MaterialTheme.typography.titleLarge,
               fontFamily = FontFamily.Serif,
               fontWeight = FontWeight.Bold,
@@ -194,7 +203,8 @@ fun HomeScreen(
             )
 
             Text(
-              text = activeBanner?.subtitle ?: "Style • Quality • Trust | Up to 25% Off",
+              text = activeBanner?.subtitle?.takeIf { it.isNotBlank() }
+                ?: appSettings.tagline.ifBlank { "Style • Quality • Trust" },
               style = MaterialTheme.typography.bodySmall,
               color = GoldLight,
               maxLines = 2
@@ -248,12 +258,13 @@ fun HomeScreen(
             text = "Categories",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = Color.White
+            color = PureBlack
           )
 
           Text(
             text = "View All",
             style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
             color = GoldPrimary,
             modifier = Modifier.clickable { viewModel.selectedTab.value = 1 }
           )
@@ -280,7 +291,7 @@ fun HomeScreen(
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .background(BlackSurfaceVariant.copy(alpha = 0.5f))
+            .background(LightGoldTint)
             .padding(vertical = 16.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -298,14 +309,14 @@ fun HomeScreen(
               Icon(
                 imageVector = Icons.Default.FlashOn,
                 contentDescription = null,
-                tint = GoldWarm,
+                tint = GoldPrimary,
                 modifier = Modifier.size(20.dp)
               )
               Text(
                 text = homepageFlashSaleState.title.ifBlank { "Flash Sale" },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = PureBlack,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 150.dp)
@@ -317,9 +328,9 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 TimerBox(String.format("%02d", hours))
-                Text(":", color = GoldPrimary, fontWeight = FontWeight.Bold)
+                Text(":", color = GoldDark, fontWeight = FontWeight.Bold)
                 TimerBox(String.format("%02d", minutes))
-                Text(":", color = GoldPrimary, fontWeight = FontWeight.Bold)
+                Text(":", color = GoldDark, fontWeight = FontWeight.Bold)
                 TimerBox(String.format("%02d", seconds))
               }
             }
@@ -327,6 +338,7 @@ fun HomeScreen(
             Text(
               text = "View All",
               style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Bold,
               color = GoldPrimary,
               modifier = Modifier.clickable { onViewAllClick("Flash Sale") }
             )
@@ -363,6 +375,16 @@ fun HomeScreen(
         onAddToCart = { viewModel.addToCart(it) },
         onViewAllClick = { onViewAllClick("Featured Products") }
       )
+    }
+
+    // 5.5 AdMob Native Advanced Ad (hidden completely if failed or still loading)
+    if (activeNativeAd != null) {
+      item(key = "home_native_ad") {
+        ArshadNativeAdCard(
+          nativeAd = activeNativeAd,
+          modifier = Modifier.fillMaxWidth()
+        )
+      }
     }
 
     // 6. New Arrivals
@@ -449,8 +471,8 @@ fun HomeScreen(
         modifier = Modifier
           .fillMaxWidth()
           .padding(horizontal = 16.dp),
-        colors = CardDefaults.cardColors(containerColor = BlackCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.3f)),
+        colors = CardDefaults.cardColors(containerColor = PureWhite),
+        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
         shape = RoundedCornerShape(14.dp)
       ) {
         Column(
@@ -466,18 +488,19 @@ fun HomeScreen(
               Text(
                 text = "Arshad Collection™ Guarantee",
                 fontWeight = FontWeight.Bold,
-                color = GoldPrimary,
+                color = PureBlack,
                 fontSize = 14.sp
               )
               Text(
                 text = "Style • Quality • Trust",
-                color = TextSecondaryDark,
+                color = GoldDark,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 11.sp
               )
             }
           }
 
-          Divider(color = BlackDivider)
+          HorizontalDivider(color = LightDivider)
 
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -521,18 +544,19 @@ fun ProductSectionRow(
           text = title,
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold,
-          color = Color.White
+          color = PureBlack
         )
         Text(
           text = subtitle,
           style = MaterialTheme.typography.bodySmall,
-          color = TextSecondaryDark
+          color = TextSecondaryLight
         )
       }
 
       Text(
         text = "View All",
         style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Bold,
         color = GoldPrimary,
         modifier = Modifier.clickable { onViewAllClick() }
       )
@@ -566,7 +590,7 @@ fun TimerBox(text: String) {
   ) {
     Text(
       text = text,
-      color = BlackMain,
+      color = PureBlack,
       fontSize = 11.sp,
       fontWeight = FontWeight.ExtraBold
     )
@@ -588,7 +612,8 @@ fun TrustItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: Stri
     Text(
       text = label,
       fontSize = 10.sp,
-      color = TextSecondaryDark,
+      color = PureBlack,
+      fontWeight = FontWeight.Medium,
       textAlign = TextAlign.Center,
       lineHeight = 13.sp
     )

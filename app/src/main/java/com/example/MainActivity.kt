@@ -3,21 +3,37 @@ package com.example
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
+import android.view.View
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.ui.screens.MainScreen
 import com.example.ui.theme.ArshadCollectionTheme
@@ -47,7 +63,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    enableEdgeToEdge()
+    applyNonImmersiveSystemBars(currentIsDarkTheme())
 
     // Initialize Google Mobile Ads SDK on a background thread on physical devices, then preload interstitials
     lifecycleScope.launch(Dispatchers.IO) {
@@ -61,7 +77,6 @@ class MainActivity : ComponentActivity() {
 
     // Initialize telemetry-only Firebase services (Analytics, Crashlytics, Performance) when google-services.json is configured
     FirebaseTelemetryManager.initialize(this)
-    shopViewModel.attemptSilentFirebaseGoogleSignIn(this)
 
     // Initialize notification channels
     PushNotificationManager.initNotificationChannel(this)
@@ -87,15 +102,69 @@ class MainActivity : ComponentActivity() {
         else -> systemDark
       }
 
+      LaunchedEffect(isDark) {
+        applyNonImmersiveSystemBars(isDark)
+      }
+
       ArshadCollectionTheme(darkTheme = isDark) {
         Surface(
           modifier = Modifier.fillMaxSize(),
           color = MaterialTheme.colorScheme.background
         ) {
-          MainScreen(viewModel = shopViewModel)
+          Box(
+            modifier = Modifier
+              .fillMaxSize()
+              .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
+              .testTag("main_activity_safe_root")
+          ) {
+            MainScreen(viewModel = shopViewModel)
+          }
         }
       }
     }
+  }
+
+  private fun currentIsDarkTheme(): Boolean {
+    val mode = shopViewModel.appThemeMode.value
+    val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+      Configuration.UI_MODE_NIGHT_YES
+    return when (mode) {
+      "LIGHT" -> false
+      "DARK" -> true
+      else -> systemDark
+    }
+  }
+
+  private fun applyNonImmersiveSystemBars(isDark: Boolean) {
+    val darkBarScrim = AndroidColor.parseColor("#0B0B0D")
+    val lightBarScrim = AndroidColor.parseColor("#FFFFFF")
+    val statusBarStyle = if (isDark) {
+      SystemBarStyle.dark(darkBarScrim)
+    } else {
+      SystemBarStyle.light(lightBarScrim, darkBarScrim)
+    }
+    val navigationBarStyle = if (isDark) {
+      SystemBarStyle.dark(darkBarScrim)
+    } else {
+      SystemBarStyle.light(lightBarScrim, darkBarScrim)
+    }
+
+    enableEdgeToEdge(
+      statusBarStyle = statusBarStyle,
+      navigationBarStyle = navigationBarStyle
+    )
+
+    window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+      @Suppress("DEPRECATION")
+      window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+    }
+
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+    controller.show(WindowInsetsCompat.Type.systemBars())
+    controller.isAppearanceLightStatusBars = !isDark
+    controller.isAppearanceLightNavigationBars = !isDark
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -186,11 +255,19 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
+    applyNonImmersiveSystemBars(currentIsDarkTheme())
     shopViewModel.setForegroundActive(true)
     // Refresh catalog, promotions, settings & notification data whenever the app opens or comes back to foreground
     shopViewModel.refreshFromSupabase()
     if (shopViewModel.repository.supabaseClient?.isQuotaRestricted() != true) {
       shopViewModel.repository.connectRealtime()
+    }
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) {
+      applyNonImmersiveSystemBars(currentIsDarkTheme())
     }
   }
 

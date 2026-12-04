@@ -1,14 +1,19 @@
 package com.example.ui.screens
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -19,38 +24,50 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.widget.Toast
-import com.example.data.model.DiscountType
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ShopViewModel
-import com.example.util.AppLanguage
-import com.example.util.CurrencyFormatter
-import com.example.util.LocalizationManager
-import com.example.util.WhatsAppHelper
+
+private data class WebsitePolicyLink(
+  val title: String,
+  val url: String,
+  val icon: ImageVector,
+  val testTag: String
+)
+
+private fun openWebsiteUrlInBrowser(context: Context, url: String) {
+  try {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+      addCategory(Intent.CATEGORY_BROWSABLE)
+      if (context !is android.app.Activity) {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+    }
+    context.startActivity(intent)
+  } catch (_: Exception) {
+    Toast.makeText(context, "Unable to open browser for $url", Toast.LENGTH_SHORT).show()
+  }
+}
 
 @Composable
 fun AccountScreen(
   viewModel: ShopViewModel,
   onNavigateToOrders: () -> Unit,
-  onNavigateToWishlist: () -> Unit,
-  onNavigateToAdmin: () -> Unit
+  onNavigateToWishlist: () -> Unit
 ) {
   val currentUser by viewModel.currentUser.collectAsState()
   val isUserLoggedIn by viewModel.isUserLoggedIn.collectAsState()
@@ -58,31 +75,20 @@ fun AccountScreen(
   val customerOrders by viewModel.customerOrders.collectAsState()
   val notifications by viewModel.notifications.collectAsState()
   val appSettings by viewModel.appSettings.collectAsState()
-  val userReturnRequests by viewModel.userReturnRequests.collectAsState()
   val userDeletionRequest by viewModel.userDeletionRequest.collectAsState()
-  val savedAddress by viewModel.userSavedAddress.collectAsState()
-  val activeCoupons by viewModel.activeCoupons.collectAsState()
-  val firebaseAuthState by viewModel.firebaseAuthState.collectAsState()
 
   val context = LocalContext.current
 
   var showNotificationsDialog by remember { mutableStateOf(false) }
-  var showAboutDialog by remember { mutableStateOf(false) }
-  var showReturnPolicyDialog by remember { mutableStateOf(false) }
-  var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
   var showDeleteAccountDialog by remember { mutableStateOf(false) }
   var showChangePasswordDialog by remember { mutableStateOf(false) }
-  var showAddressDialog by remember { mutableStateOf(false) }
   var showLogoutConfirmDialog by remember { mutableStateOf(false) }
-  var showFaqDialog by remember { mutableStateOf(false) }
+  var showCustomerSupportDialog by remember { mutableStateOf(false) }
+  var isWebsitePoliciesExpanded by rememberSaveable { mutableStateOf(false) }
   var toastMessage by remember { mutableStateOf<String?>(null) }
-  val appLanguage by viewModel.appLanguage.collectAsState()
   val appThemeMode by viewModel.appThemeMode.collectAsState()
-  val isHighContrast by viewModel.isHighContrast.collectAsState()
   val compareProducts by viewModel.compareProducts.collectAsState()
   val userAlerts by viewModel.userAlerts.collectAsState()
-  val marketingNotifications by viewModel.marketingNotifications.collectAsState()
-  val orderSmsAlerts by viewModel.orderSmsAlerts.collectAsState()
   val showInboxFromVm by viewModel.showNotificationsInbox.collectAsState()
 
   LaunchedEffect(showInboxFromVm) {
@@ -91,24 +97,66 @@ fun AccountScreen(
     }
   }
 
-  var showLanguageDialog by remember { mutableStateOf(false) }
   var showThemeDialog by remember { mutableStateOf(false) }
   var showManageAlertsDialog by remember { mutableStateOf(false) }
-  var showPrivacyControlsDialog by remember { mutableStateOf(false) }
+
+  val websitePolicyLinks = remember {
+    listOf(
+      WebsitePolicyLink(
+        title = "About Us",
+        url = "https://www.arshadcollection.store/about",
+        icon = Icons.Outlined.Info,
+        testTag = "website_link_about"
+      ),
+      WebsitePolicyLink(
+        title = "Terms & Conditions",
+        url = "https://www.arshadcollection.store/terms",
+        icon = Icons.Outlined.Gavel,
+        testTag = "website_link_terms"
+      ),
+      WebsitePolicyLink(
+        title = "FAQs",
+        url = "https://www.arshadcollection.store/faqs",
+        icon = Icons.Outlined.HelpOutline,
+        testTag = "website_link_faqs"
+      ),
+      WebsitePolicyLink(
+        title = "Privacy Policy",
+        url = "https://www.arshadcollection.store/privacy",
+        icon = Icons.Outlined.PrivacyTip,
+        testTag = "website_link_privacy"
+      ),
+      WebsitePolicyLink(
+        title = "Shipping & Delivery Policy",
+        url = "https://www.arshadcollection.store/shipping",
+        icon = Icons.Outlined.LocalShipping,
+        testTag = "website_link_shipping"
+      ),
+      WebsitePolicyLink(
+        title = "Return & Refund Policy",
+        url = "https://www.arshadcollection.store/returns",
+        icon = Icons.Outlined.AssignmentReturn,
+        testTag = "website_link_returns"
+      )
+    )
+  }
 
   LazyColumn(
     modifier = Modifier
       .fillMaxSize()
       .background(MaterialTheme.colorScheme.background),
+    horizontalAlignment = Alignment.CenterHorizontally,
     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 90.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp)
   ) {
     // 1. Profile / Account Header Card
     item {
       Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = BlackCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f)),
+        modifier = Modifier
+          .fillMaxWidth()
+          .widthIn(max = 720.dp),
+        colors = CardDefaults.cardColors(containerColor = PureWhite),
+        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f)),
         shape = RoundedCornerShape(14.dp)
       ) {
         Column(
@@ -136,24 +184,24 @@ fun AccountScreen(
                 Text(
                   text = currentUser!!.username,
                   fontWeight = FontWeight.Bold,
-                  color = Color.White,
+                  color = PureBlack,
                   fontSize = 17.sp
                 )
                 Text(
                   text = currentUser!!.email,
-                  color = GoldPrimary,
+                  color = GoldDark,
                   fontSize = 13.sp
                 )
                 Text(
-                  text = if (currentUser!!.role.equals("admin", ignoreCase = true)) "Verified Administrator • Store Manager" else "Style • Quality • Trust • Online Fashion & Lifestyle",
-                  color = if (currentUser!!.role.equals("admin", ignoreCase = true)) GoldPrimary else TextSecondaryDark,
+                  text = "Style • Quality • Trust • Online Fashion & Lifestyle",
+                  color = TextSecondaryLight,
                   fontSize = 11.sp,
-                  fontWeight = if (currentUser!!.role.equals("admin", ignoreCase = true)) FontWeight.SemiBold else FontWeight.Normal
+                  fontWeight = FontWeight.Normal
                 )
                 if (memberSince.isNotBlank()) {
                   Text(
                     text = "Member since $memberSince",
-                    color = TextMutedDark,
+                    color = TextMutedLight,
                     fontSize = 10.sp
                   )
                 }
@@ -161,17 +209,17 @@ fun AccountScreen(
                 Text(
                   text = "Guest Shopper",
                   fontWeight = FontWeight.Bold,
-                  color = Color.White,
+                  color = PureBlack,
                   fontSize = 16.sp
                 )
                 Text(
                   text = "Sign in to sync your cart & view your orders across devices",
-                  color = TextSecondaryDark,
+                  color = TextSecondaryLight,
                   fontSize = 11.sp
                 )
                 Text(
                   text = "Nationwide Delivery across Pakistan 🇵🇰",
-                  color = GoldPrimary,
+                  color = GoldDark,
                   fontSize = 11.sp
                 )
               }
@@ -200,7 +248,7 @@ fun AccountScreen(
               onClick = { viewModel.currentScreen.value = "login" },
               colors = ButtonDefaults.buttonColors(
                 containerColor = GoldPrimary,
-                contentColor = BlackMain
+                contentColor = PureBlack
               ),
               shape = RoundedCornerShape(8.dp),
               modifier = Modifier.fillMaxWidth()
@@ -221,7 +269,9 @@ fun AccountScreen(
     // 2. Quick Action Grid (Orders, Wishlist, Notifications)
     item {
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+          .fillMaxWidth()
+          .widthIn(max = 720.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
       ) {
         QuickStatCard(
@@ -253,174 +303,52 @@ fun AccountScreen(
       }
     }
 
-    // 2.2 Store Coupons & Vouchers Card
+    // 2.2 App Preferences & Shopping Tools Card (Theme, Alerts, Compare)
     item {
       Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = BlackCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
-        shape = RoundedCornerShape(14.dp)
-      ) {
-        Column(
-          modifier = Modifier.padding(16.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-              Icon(Icons.Outlined.ConfirmationNumber, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(22.dp))
-              Text("Store Coupons & Vouchers", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            }
-          }
-
-          Text(
-            text = "Apply these exclusive voucher codes at checkout for instant savings on your luxury fashion and lifestyle orders.",
-            color = TextSecondaryDark,
-            fontSize = 12.sp,
-            lineHeight = 16.sp
-          )
-
-          Divider(color = BlackDivider)
-
-          // Active Coupons strip (synced live from Supabase & Admin Panel)
-          if (activeCoupons.isEmpty()) {
-            Text(
-              text = "No active voucher codes available right now. Check back soon or try Spin & Win!",
-              color = TextMutedDark,
-              fontSize = 11.sp
-            )
-          } else {
-            LazyRow(
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("account_active_coupons_row"),
-              horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-              items(activeCoupons, key = { it.code }) { coupon ->
-                val discLabel = if (coupon.discountType == DiscountType.PERCENTAGE) {
-                  "${coupon.discountValue.toInt()}% OFF"
-                } else {
-                  "Rs. ${coupon.discountValue.toInt()} OFF"
-                }
-                val minSpendLabel = if (coupon.minOrderAmount > 0.0) {
-                  "Min. ${CurrencyFormatter.format(coupon.minOrderAmount)}"
-                } else {
-                  "No minimum"
-                }
-                Surface(
-                  onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Coupon Code", coupon.code))
-                    Toast.makeText(context, "Coupon ${coupon.code} copied!", Toast.LENGTH_SHORT).show()
-                  },
-                  shape = RoundedCornerShape(6.dp),
-                  color = BlackSurfaceVariant,
-                  border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f)),
-                  modifier = Modifier.widthIn(min = 104.dp)
-                ) {
-                  Column(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                  ) {
-                    Text(coupon.code, color = GoldPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
-                    Text(discLabel, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 9.sp)
-                    Text(minSpendLabel, color = TextSecondaryDark, fontSize = 8.sp)
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-
-    // 2.3 App Preferences & Shopping Tools Card (Language, Theme, Alerts, Compare)
-    item {
-      Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = BlackCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+        modifier = Modifier
+          .fillMaxWidth()
+          .widthIn(max = 720.dp),
+        colors = CardDefaults.cardColors(containerColor = PureWhite),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
         shape = RoundedCornerShape(12.dp)
       ) {
         Column(
           modifier = Modifier.padding(16.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-          Text("Preferences & Shopping Tools", color = GoldPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-          Divider(color = BlackDivider)
-
-          // Language Selector Row
-          AccountMenuRow(
-            icon = Icons.Outlined.Translate,
-            iconTint = GoldPrimary,
-            title = "App Language",
-            subtitle = "${appLanguage.displayName} (${appLanguage.subtitle}) • Tap to change",
-            onClick = { showLanguageDialog = true }
-          )
-
-          Divider(color = BlackDivider)
+          Text("Preferences & Shopping Tools", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+          HorizontalDivider(color = LightDivider)
 
           // Theme Selector Row
           AccountMenuRow(
-            icon = Icons.Outlined.DarkMode,
+            icon = Icons.Outlined.Palette,
             title = "Theme Mode",
             subtitle = when (appThemeMode) {
-              "LIGHT" -> "Light Theme"
-              "DARK" -> "Dark Theme (Default)"
+              "LIGHT" -> "Website White & Gold (Default)"
+              "DARK" -> "Dark Mode"
               else -> "System Default"
             },
+            modifier = Modifier.testTag("account_menu_theme_mode"),
             onClick = { showThemeDialog = true }
           )
 
-          Divider(color = BlackDivider)
-
-          // High Contrast Switch
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clickable { viewModel.toggleHighContrast() }
-              .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-              Icon(Icons.Outlined.Contrast, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(22.dp))
-              Column {
-                Text("High Contrast Text", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Text("Enhance text legibility and contrast", color = TextSecondaryDark, fontSize = 11.sp)
-              }
-            }
-            Switch(
-              checked = isHighContrast,
-              onCheckedChange = { viewModel.toggleHighContrast() },
-              colors = SwitchDefaults.colors(checkedThumbColor = GoldPrimary, checkedTrackColor = GoldPrimary.copy(alpha = 0.3f))
-            )
-          }
-
-          Divider(color = BlackDivider)
+          HorizontalDivider(color = LightDivider)
 
           // Product Alerts Row
           AccountMenuRow(
             icon = Icons.Outlined.NotificationsActive,
-            iconTint = GoldWarm,
+            iconTint = GoldPrimary,
             title = "My Product Alerts",
             subtitle = "${userAlerts.size} active price-drop & restock alerts",
+            modifier = Modifier.testTag("account_menu_alerts"),
             onClick = {
               viewModel.loadUserAlerts()
               showManageAlertsDialog = true
             }
           )
 
-          Divider(color = BlackDivider)
+          HorizontalDivider(color = LightDivider)
 
           // Product Comparison Row
           AccountMenuRow(
@@ -428,6 +356,7 @@ fun AccountScreen(
             iconTint = GoldPrimary,
             title = "Product Comparison",
             subtitle = if (compareProducts.isNotEmpty()) "${compareProducts.size} items in comparison table" else "Compare up to 4 items side-by-side",
+            modifier = Modifier.testTag("account_menu_compare"),
             onClick = {
               viewModel.isCompareModalOpen.value = true
             }
@@ -443,106 +372,138 @@ fun AccountScreen(
       }
     }
 
-    // 3. Customer Support & Contact Section
+    // 3. Help & Customer Care Section (Customer Support only)
     item {
       Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = BlackCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+        modifier = Modifier
+          .fillMaxWidth()
+          .widthIn(max = 720.dp),
+        colors = CardDefaults.cardColors(containerColor = PureWhite),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
         shape = RoundedCornerShape(12.dp)
       ) {
         Column(
           modifier = Modifier.padding(16.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp)
+          verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-          Text("Help & Customer Care", color = GoldPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-          Divider(color = BlackDivider)
+          Text("Help & Customer Care", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+          HorizontalDivider(color = LightDivider)
 
-          // AI Assistant Direct Row
           AccountMenuRow(
-            icon = Icons.Default.AutoAwesome,
+            icon = Icons.Outlined.SupportAgent,
             iconTint = GoldPrimary,
-            title = "Ask Arshad AI Assistant",
-            subtitle = "Instant help on sizes, pricing, styling, orders & policies (English, اردو, Roman Urdu)",
-            onClick = { viewModel.openAiAssistant() }
-          )
-
-          // WhatsApp Direct Button
-          AccountMenuRow(
-            icon = Icons.Default.Chat,
-            iconTint = WhatsAppGreen,
-            title = "WhatsApp Support",
-            subtitle = appSettings.whatsappNumber,
-            onClick = {
-              WhatsAppHelper.openWhatsApp(
-                context,
-                "Assalam-o-Alaikum Arshad Collection, I need customer support regarding my shopping / order.",
-                appSettings.whatsappNumber.ifBlank { "03413399629" }
-              )
-            }
-          )
-
-          // Email Button
-          AccountMenuRow(
-            icon = Icons.Default.Email,
-            iconTint = GoldWarm,
-            title = "Official Email",
-            subtitle = appSettings.supportEmail,
-            onClick = {
-              val intent = Intent(Intent.ACTION_SENDTO).apply {
-                data = Uri.parse("mailto:${appSettings.supportEmail}")
-                putExtra(Intent.EXTRA_SUBJECT, "Customer Inquiry - Arshad Collection")
-              }
-              try { context.startActivity(intent) } catch (e: Exception) {}
-            }
-          )
-
-          // FAQ Accordion
-          AccountMenuRow(
-            icon = Icons.Outlined.Quiz,
-            title = "Frequently Asked Questions (FAQ)",
-            subtitle = "Payment, delivery timeframes, and exchange queries",
-            onClick = { showFaqDialog = true }
+            title = "Customer Support",
+            subtitle = "WhatsApp & Email",
+            modifier = Modifier.testTag("account_menu_customer_support"),
+            onClick = { showCustomerSupportDialog = true }
           )
         }
       }
     }
 
-    // 4. Store Information & Policies
+    // 4. Website Information & Policies Collapsible Accordion
     item {
+      val chevronRotation by animateFloatAsState(
+        targetValue = if (isWebsitePoliciesExpanded) 180f else 0f,
+        label = "website_policies_chevron"
+      )
       Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = BlackCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+        modifier = Modifier
+          .fillMaxWidth()
+          .widthIn(max = 720.dp),
+        colors = CardDefaults.cardColors(containerColor = PureWhite),
+        border = androidx.compose.foundation.BorderStroke(
+          1.dp,
+          if (isWebsitePoliciesExpanded) GoldPrimary.copy(alpha = 0.7f) else LightCardBorder
+        ),
         shape = RoundedCornerShape(12.dp)
       ) {
-        Column(
-          modifier = Modifier.padding(16.dp),
-          verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          Text("About & Legal Policies", color = GoldPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-          Divider(color = BlackDivider)
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .defaultMinSize(minHeight = 56.dp)
+              .background(if (isWebsitePoliciesExpanded) LightGoldTint.copy(alpha = 0.65f) else PureWhite)
+              .clickable { isWebsitePoliciesExpanded = !isWebsitePoliciesExpanded }
+              .padding(horizontal = 16.dp, vertical = 14.dp)
+              .testTag("website_policies_accordion_header"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            Box(
+              modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(GoldPrimary.copy(alpha = 0.16f)),
+              contentAlignment = Alignment.Center
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Policy,
+                contentDescription = null,
+                tint = GoldPrimary,
+                modifier = Modifier.size(18.dp)
+              )
+            }
 
-          AccountMenuRow(
-            icon = Icons.Outlined.AssignmentReturn,
-            title = "Return & Exchange Policy",
-            subtitle = "7-day nationwide replacement guarantee & request form",
-            onClick = { showReturnPolicyDialog = true }
-          )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Website Information & Policies",
+                color = PureBlack,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium
+              )
+              Text(
+                text = if (isWebsitePoliciesExpanded) {
+                  "Tap to collapse store links"
+                } else {
+                  "About Us, Terms, FAQs & Store Policies"
+                },
+                color = if (isWebsitePoliciesExpanded) GoldDark else TextSecondaryLight,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
 
-          AccountMenuRow(
-            icon = Icons.Outlined.Security,
-            title = "Privacy Policy",
-            subtitle = "Customer data protection, security & courier sharing terms",
-            onClick = { showPrivacyPolicyDialog = true }
-          )
+            Icon(
+              imageVector = Icons.Default.KeyboardArrowDown,
+              contentDescription = if (isWebsitePoliciesExpanded) "Collapse Website Information & Policies" else "Expand Website Information & Policies",
+              tint = if (isWebsitePoliciesExpanded) GoldDark else PureBlack,
+              modifier = Modifier
+                .size(22.dp)
+                .rotate(chevronRotation)
+            )
+          }
 
-          AccountMenuRow(
-            icon = Icons.Outlined.Info,
-            title = "About Arshad Collection™",
-            subtitle = "Our brand heritage, vision, and craftsmanship",
-            onClick = { showAboutDialog = true }
-          )
+          AnimatedVisibility(
+            visible = isWebsitePoliciesExpanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+              HorizontalDivider(color = GoldPrimary.copy(alpha = 0.3f))
+
+              websitePolicyLinks.forEachIndexed { index, policyLink ->
+                AccountMenuRow(
+                  icon = policyLink.icon,
+                  iconTint = GoldPrimary,
+                  title = policyLink.title,
+                  subtitle = policyLink.url,
+                  trailingIcon = Icons.Outlined.OpenInNew,
+                  modifier = Modifier.testTag(policyLink.testTag),
+                  onClick = { openWebsiteUrlInBrowser(context, policyLink.url) }
+                )
+                if (index < websitePolicyLinks.lastIndex) {
+                  HorizontalDivider(color = LightDivider)
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -550,80 +511,51 @@ fun AccountScreen(
     // 5. Account Settings & Data Privacy
     item {
       Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = BlackCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+        modifier = Modifier
+          .fillMaxWidth()
+          .widthIn(max = 720.dp),
+        colors = CardDefaults.cardColors(containerColor = PureWhite),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
         shape = RoundedCornerShape(12.dp)
       ) {
         Column(
           modifier = Modifier.padding(16.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-          Text("Account Settings & Data Rights", color = GoldPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-          Divider(color = BlackDivider)
-
-          // 5.1 Saved Delivery Address
-          if (isUserLoggedIn) {
-            AccountMenuRow(
-              icon = Icons.Outlined.HomeWork,
-              iconTint = GoldPrimary,
-              title = "Saved Delivery Address",
-              subtitle = if (savedAddress != null) "${savedAddress?.fullName} • ${savedAddress?.address}, ${savedAddress?.city}" else "Tap to set default shipping address for 1-tap checkout",
-              onClick = { showAddressDialog = true }
-            )
-          } else {
-            AccountMenuRow(
-              icon = Icons.Outlined.HomeWork,
-              iconTint = GoldPrimary,
-              title = "Saved Delivery Address",
-              subtitle = "Sign in to save default shipping addresses and checkout faster",
-              onClick = { viewModel.currentScreen.value = "login" }
-            )
-          }
+          Text("Account Settings & Data Rights", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+          HorizontalDivider(color = LightDivider)
 
           if (isUserLoggedIn) {
-            Divider(color = BlackDivider)
-
-            // 5.2 Change Password
+            // Change Password
             AccountMenuRow(
               icon = Icons.Outlined.LockReset,
-              title = if (currentUser?.role?.equals("admin", ignoreCase = true) == true) "Change Admin Password" else "Change Account Password",
+              title = "Change Account Password",
               subtitle = "Safely update your login password",
+              modifier = Modifier.testTag("account_menu_change_password"),
               onClick = { showChangePasswordDialog = true }
             )
-          }
 
-          Divider(color = BlackDivider)
+            HorizontalDivider(color = LightDivider)
 
-          // 5.25 Privacy Controls & Data Rights (Requirement 10)
-          AccountMenuRow(
-            icon = Icons.Outlined.Security,
-            iconTint = GoldPrimary,
-            title = "Privacy & Data Preferences",
-            subtitle = "Manage tracking permissions, notification channels & data export",
-            onClick = { showPrivacyControlsDialog = true }
-          )
-
-          Divider(color = BlackDivider)
-
-          // 5.3 Delete My Account
-          if (isUserLoggedIn) {
+            // Delete My Account
             AccountMenuRow(
               icon = Icons.Outlined.DeleteForever,
               iconTint = RedDiscount,
               title = "Delete My Account",
               subtitle = if (userDeletionRequest != null) "Request status: ${userDeletionRequest?.status}" else "Submit deletion request for verification & review",
+              modifier = Modifier.testTag("account_menu_delete_account"),
               onClick = { showDeleteAccountDialog = true }
             )
 
-            Divider(color = BlackDivider)
+            HorizontalDivider(color = LightDivider)
 
-            // 5.4 Sign Out of Account
+            // Sign Out of Account
             AccountMenuRow(
               icon = Icons.Outlined.Logout,
               iconTint = RedDiscount,
               title = "Sign Out",
               subtitle = "Sign out of your active session (${currentUser?.email})",
+              modifier = Modifier.testTag("account_menu_sign_out"),
               onClick = { showLogoutConfirmDialog = true }
             )
           } else {
@@ -632,174 +564,139 @@ fun AccountScreen(
               iconTint = RedDiscount,
               title = "Delete My Account",
               subtitle = "Sign in to manage or submit account deletion request",
+              modifier = Modifier.testTag("account_menu_delete_account"),
               onClick = { viewModel.currentScreen.value = "login" }
             )
           }
         }
       }
     }
+  }
 
-    // 6. Admin Portal Management Entry (Strictly visible ONLY for authenticated Admin)
-    if (isUserLoggedIn && currentUser?.role?.equals("admin", ignoreCase = true) == true) {
-      item {
-        Card(
-          modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { onNavigateToAdmin() },
-          colors = CardDefaults.cardColors(containerColor = BlackSurfaceVariant),
-          border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f))
-        ) {
-          Row(
+  // Customer Support Dialog (WhatsApp + Official Email)
+  if (showCustomerSupportDialog) {
+    val whatsappUrl = "https://wa.me/923413399629"
+    val officialEmail = "info@arshadcollection.store"
+    AlertDialog(
+      onDismissRequest = { showCustomerSupportDialog = false },
+      containerColor = PureWhite,
+      shape = RoundedCornerShape(14.dp),
+      title = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Icon(Icons.Outlined.SupportAgent, contentDescription = null, tint = GoldPrimary)
+          Text("Customer Support", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        }
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text = "Contact Arshad Collection Customer Care directly:",
+            color = TextSecondaryLight,
+            fontSize = 12.sp
+          )
+
+          Surface(
+            onClick = { openWebsiteUrlInBrowser(context, whatsappUrl) },
+            shape = RoundedCornerShape(10.dp),
+            color = LightSurfaceVariant,
+            border = androidx.compose.foundation.BorderStroke(1.dp, WhatsAppGreen.copy(alpha = 0.55f)),
             modifier = Modifier
               .fillMaxWidth()
-              .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+              .defaultMinSize(minHeight = 56.dp)
+              .testTag("customer_support_whatsapp_option")
           ) {
-            Box(
+            Row(
               modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(GoldPrimary.copy(alpha = 0.15f)),
-              contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-              Icon(imageVector = Icons.Default.AdminPanelSettings, contentDescription = null, tint = GoldPrimary)
+              Box(
+                modifier = Modifier
+                  .size(36.dp)
+                  .clip(CircleShape)
+                  .background(WhatsAppGreen.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+              ) {
+                Icon(Icons.Default.Chat, contentDescription = null, tint = WhatsAppGreen, modifier = Modifier.size(18.dp))
+              }
+              Column(modifier = Modifier.weight(1f)) {
+                Text("WhatsApp", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(
+                  text = whatsappUrl,
+                  color = GoldDark,
+                  fontSize = 11.sp,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+              }
+              Icon(Icons.Outlined.OpenInNew, contentDescription = null, tint = TextMutedLight, modifier = Modifier.size(16.dp))
             }
+          }
 
-            Column(modifier = Modifier.weight(1f)) {
-              Text("Admin & Merchant Portal", fontWeight = FontWeight.Bold, color = GoldPrimary, fontSize = 14.sp)
-              Text("Manage products, orders, courier details, returns & deletions", color = TextSecondaryDark, fontSize = 11.sp)
-            }
-
-            Icon(imageVector = Icons.Default.ChevronRight, contentDescription = null, tint = GoldPrimary)
-          }
-        }
-      }
-    }
-  }
-
-  // FAQ Dialog
-  if (showFaqDialog) {
-    AlertDialog(
-      onDismissRequest = { showFaqDialog = false },
-      containerColor = BlackSurface,
-      title = { Text("Frequently Asked Questions", color = GoldPrimary, fontWeight = FontWeight.Bold) },
-      text = {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          item {
-            val enabledMethods = viewModel.enabledPaymentMethods(appSettings).joinToString(", ")
-            FaqItem("How do I pay?", "Accepted payment methods at checkout: $enabledMethods.")
-          }
-          item {
-            FaqItem("How long does delivery take?", "Standard delivery takes 2 to 4 business days to all major cities in Pakistan (Karachi, Lahore, Islamabad, Faisalabad, Multan, Peshawar, etc.).")
-          }
-          item {
-            val shippingAnswer = if (appSettings.isFreeDeliveryEnabled) {
-              "Yes, all orders of ${CurrencyFormatter.format(appSettings.freeDeliveryThreshold)} or more qualify for Free Nationwide Delivery! Otherwise standard delivery is ${CurrencyFormatter.format(appSettings.defaultDeliveryFee)}."
-            } else {
-              "Standard nationwide delivery charges are ${CurrencyFormatter.format(appSettings.defaultDeliveryFee)} across Pakistan."
-            }
-            FaqItem("Is there free shipping?", shippingAnswer)
-          }
-          item {
-            FaqItem("Can I exchange or return?", "Yes! We offer a 7-day hassle-free exchange policy for any defect or sizing issue.")
-          }
-        }
-      },
-      confirmButton = {
-        Button(onClick = { showFaqDialog = false }, colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)) {
-          Text("Close")
-        }
-      }
-    )
-  }
-
-  // About Dialog
-  if (showAboutDialog) {
-    AlertDialog(
-      onDismissRequest = { showAboutDialog = false },
-      containerColor = BlackSurface,
-      title = {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-          ArshadBrandLogo(size = 36)
-          Text("About Arshad Collection™", color = GoldPrimary, fontWeight = FontWeight.Bold)
-        }
-      },
-      text = {
-        Column(
-          verticalArrangement = Arrangement.spacedBy(12.dp),
-          horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-          // Centered Brand Emblem
-          ArshadBrandLogo(
-            size = 90,
+          Surface(
+            onClick = {
+              val intent = Intent(Intent.ACTION_SENDTO).apply {
+                data = Uri.parse("mailto:$officialEmail")
+                putExtra(Intent.EXTRA_SUBJECT, "Customer Inquiry - Arshad Collection")
+                if (context !is android.app.Activity) {
+                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+              }
+              try {
+                context.startActivity(intent)
+              } catch (_: Exception) {
+                Toast.makeText(context, "No email app found.", Toast.LENGTH_SHORT).show()
+              }
+            },
+            shape = RoundedCornerShape(10.dp),
+            color = LightSurfaceVariant,
+            border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
             modifier = Modifier
-              .clip(RoundedCornerShape(12.dp))
-              .padding(vertical = 4.dp)
-          )
-
-          Text(
-            appSettings.aboutText,
-            color = TextSecondaryDark,
-            fontSize = 13.sp,
-            lineHeight = 19.sp,
-            textAlign = TextAlign.Start
-          )
-          Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+              .fillMaxWidth()
+              .defaultMinSize(minHeight = 56.dp)
+              .testTag("customer_support_email_option")
           ) {
-            Text("Founder & Owner: ${appSettings.ownerName}", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text("Store Location: ${appSettings.storeLocation}", color = Color.White, fontSize = 12.sp)
-            Text("Official Website: ${appSettings.websiteUrl}", color = GoldPrimary, fontSize = 12.sp)
-            Text("WhatsApp Support: ${appSettings.whatsappNumber}", color = WhatsAppGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text("Official Email: ${appSettings.supportEmail}", color = GoldPrimary, fontSize = 12.sp)
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(36.dp)
+                  .clip(CircleShape)
+                  .background(GoldPrimary.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+              ) {
+                Icon(Icons.Default.Email, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
+              }
+              Column(modifier = Modifier.weight(1f)) {
+                Text("Email", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(
+                  text = officialEmail,
+                  color = GoldDark,
+                  fontSize = 11.sp,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+              }
+              Icon(Icons.Outlined.OpenInNew, contentDescription = null, tint = TextMutedLight, modifier = Modifier.size(16.dp))
+            }
           }
         }
       },
       confirmButton = {
-        Button(onClick = { showAboutDialog = false }, colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)) {
-          Text("Close")
+        Button(
+          onClick = { showCustomerSupportDialog = false },
+          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = PureBlack)
+        ) {
+          Text("Close", fontWeight = FontWeight.Bold)
         }
       }
-    )
-  }
-
-  // Return & Exchange Policy and Request Modal
-  if (showReturnPolicyDialog) {
-    ReturnExchangePolicyDialog(
-      orders = customerOrders,
-      userRequests = userReturnRequests,
-      customerDefaultName = currentUser?.username ?: "",
-      customerDefaultPhone = "",
-      customerDefaultEmail = currentUser?.email ?: "",
-      firebaseAuthState = firebaseAuthState,
-      onFirebaseAuthCompleted = { viewModel.onFirebaseGoogleAuthCompleted() },
-      onDismiss = { showReturnPolicyDialog = false },
-      onSubmitRequest = { orderNo, name, phone, email, type, reason, details, onSuccess, onError ->
-        viewModel.submitReturnExchangeRequest(
-          orderNumber = orderNo,
-          customerName = name,
-          customerPhone = phone,
-          customerEmail = email,
-          requestType = type,
-          reason = reason,
-          details = details,
-          onSuccess = onSuccess,
-          onError = onError
-        )
-      }
-    )
-  }
-
-  // Dedicated Privacy Policy Modal
-  if (showPrivacyPolicyDialog) {
-    PrivacyPolicyDialog(
-      onDismiss = { showPrivacyPolicyDialog = false }
     )
   }
 
@@ -807,8 +704,6 @@ fun AccountScreen(
   if (showDeleteAccountDialog) {
     AccountDeletionDialog(
       userEmail = currentUser?.email ?: "Guest",
-      firebaseAuthState = firebaseAuthState,
-      onFirebaseAuthCompleted = { viewModel.onFirebaseGoogleAuthCompleted() },
       onDismiss = { showDeleteAccountDialog = false },
       onConfirmDeletion = { reason ->
         showDeleteAccountDialog = false
@@ -852,25 +747,25 @@ fun AccountScreen(
         showNotificationsDialog = false
         viewModel.closeNotificationsInbox()
       },
-      containerColor = BlackSurface,
+      containerColor = PureWhite,
       title = {
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
           ArshadBrandLogo(size = 32)
-          Text("Notifications & Alerts", color = GoldPrimary, fontWeight = FontWeight.Bold)
+          Text("Notifications & Alerts", color = PureBlack, fontWeight = FontWeight.Bold)
         }
       },
       text = {
         if (notifications.isEmpty()) {
-          Text("No notifications at this time.", color = TextSecondaryDark)
+          Text("No notifications at this time.", color = TextSecondaryLight)
         } else {
           LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(notifications) { notif ->
               Card(
-                colors = CardDefaults.cardColors(containerColor = BlackCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+                colors = CardDefaults.cardColors(containerColor = LightSurfaceVariant),
+                border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
                 modifier = if (notif.actionLink.startsWith("http://") || notif.actionLink.startsWith("https://")) {
                   Modifier.clickable {
                     try {
@@ -880,10 +775,10 @@ fun AccountScreen(
                 } else Modifier
               ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                  Text(notif.title, color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                  Text(notif.message, color = TextSecondaryDark, fontSize = 12.sp)
+                  Text(notif.title, color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                  Text(notif.message, color = TextSecondaryLight, fontSize = 12.sp)
                   if (notif.actionLink.startsWith("http://") || notif.actionLink.startsWith("https://")) {
-                    Text("Tap to open offer →", color = GoldPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Tap to open offer →", color = GoldDark, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                   }
                 }
               }
@@ -897,158 +792,9 @@ fun AccountScreen(
             showNotificationsDialog = false
             viewModel.closeNotificationsInbox()
           },
-          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)
+          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = PureBlack)
         ) {
-          Text("Close")
-        }
-      }
-    )
-  }
-
-  // Saved Address Dialog
-  if (showAddressDialog) {
-    var addrName by remember { mutableStateOf(savedAddress?.fullName ?: currentUser?.username ?: "") }
-    var addrPhone by remember { mutableStateOf(savedAddress?.phone ?: "") }
-    var addrEmail by remember { mutableStateOf(savedAddress?.email ?: currentUser?.email ?: "") }
-    var addrStreet by remember { mutableStateOf(savedAddress?.address ?: "") }
-    var addrCity by remember { mutableStateOf(savedAddress?.city ?: "Karachi") }
-    var addrArea by remember { mutableStateOf(savedAddress?.area ?: "") }
-    var addrPostal by remember { mutableStateOf(savedAddress?.postalCode ?: "") }
-    var addrError by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-      onDismissRequest = { showAddressDialog = false },
-      containerColor = BlackSurface,
-      title = {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Icon(Icons.Outlined.HomeWork, contentDescription = null, tint = GoldPrimary)
-          Text("Delivery Address", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        }
-      },
-      text = {
-        Column(
-          modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-          verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-          if (addrError != null) {
-            Text(addrError!!, color = RedDiscount, fontSize = 12.sp)
-          }
-
-          OutlinedTextField(
-            value = addrName,
-            onValueChange = { addrName = it; addrError = null },
-            label = { Text("Full Recipient Name") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = GoldPrimary,
-              focusedLabelColor = GoldPrimary,
-              focusedTextColor = Color.White,
-              unfocusedTextColor = Color.White
-            )
-          )
-
-          OutlinedTextField(
-            value = addrPhone,
-            onValueChange = { addrPhone = it; addrError = null },
-            label = { Text("Phone Number (e.g. 03413399629)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = GoldPrimary,
-              focusedLabelColor = GoldPrimary,
-              focusedTextColor = Color.White,
-              unfocusedTextColor = Color.White
-            )
-          )
-
-          OutlinedTextField(
-            value = addrStreet,
-            onValueChange = { addrStreet = it; addrError = null },
-            label = { Text("Complete Street Address") },
-            modifier = Modifier.fillMaxWidth(),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = GoldPrimary,
-              focusedLabelColor = GoldPrimary,
-              focusedTextColor = Color.White,
-              unfocusedTextColor = Color.White
-            )
-          )
-
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-              value = addrCity,
-              onValueChange = { addrCity = it; addrError = null },
-              label = { Text("City") },
-              singleLine = true,
-              modifier = Modifier.weight(1f),
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = GoldPrimary,
-                focusedLabelColor = GoldPrimary,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White
-              )
-            )
-
-            OutlinedTextField(
-              value = addrArea,
-              onValueChange = { addrArea = it },
-              label = { Text("Area / Sector") },
-              singleLine = true,
-              modifier = Modifier.weight(1f),
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = GoldPrimary,
-                focusedLabelColor = GoldPrimary,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White
-              )
-            )
-          }
-
-          OutlinedTextField(
-            value = addrPostal,
-            onValueChange = { addrPostal = it },
-            label = { Text("Postal Code (Optional)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = GoldPrimary,
-              focusedLabelColor = GoldPrimary,
-              focusedTextColor = Color.White,
-              unfocusedTextColor = Color.White
-            )
-          )
-        }
-      },
-      confirmButton = {
-        Button(
-          onClick = {
-            if (addrName.isBlank() || addrPhone.isBlank() || addrStreet.isBlank() || addrCity.isBlank()) {
-              addrError = "Please fill in recipient name, phone, address, and city."
-              return@Button
-            }
-            viewModel.saveCustomerAddress(
-              fullName = addrName.trim(),
-              phone = addrPhone.trim(),
-              email = addrEmail.trim(),
-              address = addrStreet.trim(),
-              city = addrCity.trim(),
-              area = addrArea.trim(),
-              postalCode = addrPostal.trim(),
-              onSuccess = {
-                showAddressDialog = false
-                toastMessage = "Delivery address saved successfully!"
-              }
-            )
-          },
-          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)
-        ) {
-          Text("Save Address", fontWeight = FontWeight.Bold)
-        }
-      },
-      dismissButton = {
-        TextButton(onClick = { showAddressDialog = false }) {
-          Text("Cancel", color = TextSecondaryDark)
+          Text("Close", fontWeight = FontWeight.Bold)
         }
       }
     )
@@ -1058,18 +804,18 @@ fun AccountScreen(
   if (showLogoutConfirmDialog) {
     AlertDialog(
       onDismissRequest = { showLogoutConfirmDialog = false },
-      containerColor = BlackSurface,
+      containerColor = PureWhite,
       shape = RoundedCornerShape(14.dp),
       title = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Icon(Icons.Outlined.Logout, contentDescription = null, tint = RedDiscount)
-          Text("Sign Out", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+          Text("Sign Out", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         }
       },
       text = {
         Text(
           "Are you sure you want to sign out from your Arshad Collection account? Your cart items and saved wishlist will remain preserved.",
-          color = TextSecondaryDark,
+          color = TextSecondaryLight,
           fontSize = 13.sp,
           lineHeight = 18.sp
         )
@@ -1080,7 +826,7 @@ fun AccountScreen(
             showLogoutConfirmDialog = false
             viewModel.logout()
           },
-          colors = ButtonDefaults.buttonColors(containerColor = RedDiscount, contentColor = Color.White),
+          colors = ButtonDefaults.buttonColors(containerColor = RedDiscount, contentColor = PureWhite),
           shape = RoundedCornerShape(8.dp)
         ) {
           Text("Sign Out", fontWeight = FontWeight.Bold)
@@ -1088,7 +834,7 @@ fun AccountScreen(
       },
       dismissButton = {
         TextButton(onClick = { showLogoutConfirmDialog = false }) {
-          Text("Cancel", color = TextSecondaryDark)
+          Text("Cancel", color = TextSecondaryLight)
         }
       }
     )
@@ -1098,91 +844,37 @@ fun AccountScreen(
   toastMessage?.let { msg ->
     AlertDialog(
       onDismissRequest = { toastMessage = null },
-      containerColor = BlackSurface,
-      title = { Text("Account Notice", color = GoldPrimary, fontWeight = FontWeight.Bold) },
-      text = { Text(msg, color = Color.White) },
+      containerColor = PureWhite,
+      title = { Text("Account Notice", color = PureBlack, fontWeight = FontWeight.Bold) },
+      text = { Text(msg, color = TextSecondaryLight) },
       confirmButton = {
         Button(
           onClick = { toastMessage = null },
-          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)
+          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = PureBlack)
         ) {
-          Text("OK")
+          Text("OK", fontWeight = FontWeight.Bold)
         }
       }
     )
   }
 
-  // 1. Language Selection Dialog (English, Urdu, Roman Urdu - Requirement 2)
-  if (showLanguageDialog) {
-    AlertDialog(
-      onDismissRequest = { showLanguageDialog = false },
-      containerColor = BlackSurface,
-      shape = RoundedCornerShape(14.dp),
-      title = {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Icon(Icons.Outlined.Translate, contentDescription = null, tint = GoldPrimary)
-          Text("Select App Language", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-        }
-      },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          AppLanguage.values().forEach { lang ->
-            val isSelected = appLanguage == lang
-            Surface(
-              onClick = {
-                viewModel.setLanguage(lang)
-                showLanguageDialog = false
-                Toast.makeText(context, "Language switched to ${lang.displayName}", Toast.LENGTH_SHORT).show()
-              },
-              shape = RoundedCornerShape(10.dp),
-              color = if (isSelected) GoldPrimary.copy(alpha = 0.15f) else BlackSurfaceVariant,
-              border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) GoldPrimary else BlackCardBorder),
-              modifier = Modifier.fillMaxWidth()
-            ) {
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-              ) {
-                Column {
-                  Text(lang.displayName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                  Text(lang.subtitle, color = TextSecondaryDark, fontSize = 11.sp)
-                }
-                if (isSelected) {
-                  Icon(Icons.Default.Check, contentDescription = "Selected", tint = GoldPrimary)
-                }
-              }
-            }
-          }
-        }
-      },
-      confirmButton = {
-        TextButton(onClick = { showLanguageDialog = false }) {
-          Text("Done", color = GoldPrimary, fontWeight = FontWeight.Bold)
-        }
-      }
-    )
-  }
-
-  // 2. Theme Selection Dialog (Dark, Light, System - Requirement 9)
+  // 1. Theme Selection Dialog (Light Website Default, Dark, System)
   if (showThemeDialog) {
     AlertDialog(
       onDismissRequest = { showThemeDialog = false },
-      containerColor = BlackSurface,
+      containerColor = PureWhite,
       shape = RoundedCornerShape(14.dp),
       title = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Icon(Icons.Outlined.DarkMode, contentDescription = null, tint = GoldPrimary)
-          Text("Select Theme", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+          Icon(Icons.Outlined.Palette, contentDescription = null, tint = GoldPrimary)
+          Text("Select Theme", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 17.sp)
         }
       },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           listOf(
-            "DARK" to "Dark Mode (Luxury Black & Gold)",
-            "LIGHT" to "Light Mode",
+            "LIGHT" to "Website White & Gold (Default)",
+            "DARK" to "Dark Mode (Black & Gold)",
             "SYSTEM" to "Follow System Setting"
           ).forEach { (mode, label) ->
             val isSelected = appThemeMode == mode
@@ -1192,8 +884,8 @@ fun AccountScreen(
                 showThemeDialog = false
               },
               shape = RoundedCornerShape(10.dp),
-              color = if (isSelected) GoldPrimary.copy(alpha = 0.15f) else BlackSurfaceVariant,
-              border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) GoldPrimary else BlackCardBorder),
+              color = if (isSelected) LightGoldTint else LightSurfaceVariant,
+              border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) GoldPrimary else LightCardBorder),
               modifier = Modifier.fillMaxWidth()
             ) {
               Row(
@@ -1203,7 +895,7 @@ fun AccountScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
               ) {
-                Text(label, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                Text(label, color = PureBlack, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, fontSize = 13.sp)
                 if (isSelected) {
                   Icon(Icons.Default.Check, contentDescription = "Selected", tint = GoldPrimary)
                 }
@@ -1214,7 +906,7 @@ fun AccountScreen(
       },
       confirmButton = {
         TextButton(onClick = { showThemeDialog = false }) {
-          Text("Cancel", color = TextSecondaryDark)
+          Text("Cancel", color = TextSecondaryLight)
         }
       }
     )
@@ -1224,21 +916,21 @@ fun AccountScreen(
   if (showManageAlertsDialog) {
     AlertDialog(
       onDismissRequest = { showManageAlertsDialog = false },
-      containerColor = BlackSurface,
+      containerColor = PureWhite,
       shape = RoundedCornerShape(14.dp),
       title = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Icon(Icons.Outlined.NotificationsActive, contentDescription = null, tint = GoldPrimary)
-          Text("My Product Alerts (${userAlerts.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+          Text("My Product Alerts (${userAlerts.size})", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 17.sp)
         }
       },
       text = {
         if (userAlerts.isEmpty()) {
           Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              Icon(Icons.Outlined.NotificationsOff, contentDescription = null, tint = TextMutedDark, modifier = Modifier.size(36.dp))
-              Text("No active alerts", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-              Text("Tap 'Price Alert' or 'Restock Alert' on any product page to track changes.", color = TextSecondaryDark, fontSize = 11.sp, textAlign = TextAlign.Center)
+              Icon(Icons.Outlined.NotificationsOff, contentDescription = null, tint = TextMutedLight, modifier = Modifier.size(36.dp))
+              Text("No active alerts", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+              Text("Tap 'Price Alert' or 'Restock Alert' on any product page to track changes.", color = TextSecondaryLight, fontSize = 11.sp, textAlign = TextAlign.Center)
             }
           }
         } else {
@@ -1249,8 +941,8 @@ fun AccountScreen(
             userAlerts.forEach { alert ->
               Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = BlackSurfaceVariant,
-                border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+                color = LightSurfaceVariant,
+                border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
                 modifier = Modifier.fillMaxWidth()
               ) {
                 Row(
@@ -1259,10 +951,10 @@ fun AccountScreen(
                   verticalAlignment = Alignment.CenterVertically
                 ) {
                   Column(modifier = Modifier.weight(1f)) {
-                    Text(alert.productName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                    Text(alert.productName, color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                     Text(
                       if (alert.alertType == "PRICE_DROP") "Price Drop Alert • Target Rs. ${alert.targetPrice.toInt()}" else "Back in Stock Alert",
-                      color = if (alert.alertType == "PRICE_DROP") GoldPrimary else GreenStock,
+                      color = if (alert.alertType == "PRICE_DROP") GoldDark else Color(0xFF065F46),
                       fontSize = 11.sp
                     )
                   }
@@ -1283,123 +975,12 @@ fun AccountScreen(
       },
       confirmButton = {
         TextButton(onClick = { showManageAlertsDialog = false }) {
-          Text("Close", color = GoldPrimary)
+          Text("Close", color = GoldDark, fontWeight = FontWeight.Bold)
         }
       }
     )
   }
 
-  // 4. Privacy Controls & Data Rights Dialog (Requirement 10)
-  if (showPrivacyControlsDialog) {
-    AlertDialog(
-      onDismissRequest = { showPrivacyControlsDialog = false },
-      containerColor = BlackSurface,
-      shape = RoundedCornerShape(14.dp),
-      title = {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Icon(Icons.Outlined.Security, contentDescription = null, tint = GoldPrimary)
-          Text("Privacy & Data Rights", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-        }
-      },
-      text = {
-        Column(
-          modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-          verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          Text(
-            "Manage your personal data preferences and communication channels under our zero-leak privacy standard.",
-            color = TextSecondaryDark,
-            fontSize = 12.sp,
-            lineHeight = 16.sp
-          )
-
-          Divider(color = BlackDivider)
-
-          // Marketing Toggle
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text("Promotions & Offers", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-              Text("Receive seasonal sale alerts and discount vouchers", color = TextMutedDark, fontSize = 11.sp)
-            }
-            Switch(
-              checked = marketingNotifications,
-              onCheckedChange = { viewModel.setMarketingNotifications(it) },
-              colors = SwitchDefaults.colors(checkedThumbColor = GoldPrimary, checkedTrackColor = GoldPrimary.copy(alpha = 0.3f))
-            )
-          }
-
-          // Order SMS & WhatsApp Updates Toggle
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text("Shipment Tracking SMS / WhatsApp", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-              Text("Receive live dispatch & delivery milestone alerts", color = TextMutedDark, fontSize = 11.sp)
-            }
-            Switch(
-              checked = orderSmsAlerts,
-              onCheckedChange = { viewModel.setOrderSmsAlerts(it) },
-              colors = SwitchDefaults.colors(checkedThumbColor = GoldPrimary, checkedTrackColor = GoldPrimary.copy(alpha = 0.3f))
-            )
-          }
-
-          Divider(color = BlackDivider)
-
-          // Clear Browsing & Search History
-          OutlinedButton(
-            onClick = {
-              viewModel.clearBrowsingAndSearchHistory()
-              Toast.makeText(context, "Search and browsing history cleared", Toast.LENGTH_SHORT).show()
-            },
-            modifier = Modifier.fillMaxWidth().height(42.dp),
-            shape = RoundedCornerShape(8.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder)
-          ) {
-            Icon(Icons.Outlined.History, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Clear Search & Browsing History", color = Color.White, fontSize = 12.sp)
-          }
-
-          // Export Account Data
-          OutlinedButton(
-            onClick = {
-              val data = viewModel.exportUserData()
-              val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-              clipboard.setPrimaryClip(ClipData.newPlainText("Customer Data Export", data))
-              val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, data)
-                putExtra(Intent.EXTRA_SUBJECT, "Arshad Collection - Account Data Export")
-              }
-              try {
-                context.startActivity(Intent.createChooser(intent, "Share Export Data"))
-              } catch (e: Exception) {
-                Toast.makeText(context, "Account data copied to clipboard!", Toast.LENGTH_SHORT).show()
-              }
-            },
-            modifier = Modifier.fillMaxWidth().height(42.dp),
-            shape = RoundedCornerShape(8.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary)
-          ) {
-            Icon(Icons.Outlined.Download, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Export My Account Data", color = GoldPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-          }
-        }
-      },
-      confirmButton = {
-        TextButton(onClick = { showPrivacyControlsDialog = false }) {
-          Text("Done", color = GoldPrimary, fontWeight = FontWeight.Bold)
-        }
-      }
-    )
-  }
 }
 
 @Composable
@@ -1414,8 +995,8 @@ fun QuickStatCard(
     modifier = modifier
       .clip(RoundedCornerShape(10.dp))
       .clickable { onClick() },
-    colors = CardDefaults.cardColors(containerColor = BlackCard),
-    border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder)
+    colors = CardDefaults.cardColors(containerColor = PureWhite),
+    border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder)
   ) {
     Column(
       modifier = Modifier
@@ -1425,8 +1006,8 @@ fun QuickStatCard(
       verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
       Icon(imageVector = icon, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(22.dp))
-      Text(title, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 12.sp)
-      Text(subtitle, color = TextSecondaryDark, fontSize = 10.sp)
+      Text(title, fontWeight = FontWeight.Bold, color = PureBlack, fontSize = 12.sp)
+      Text(subtitle, color = TextSecondaryLight, fontSize = 10.sp)
     }
   }
 }
@@ -1437,11 +1018,14 @@ fun AccountMenuRow(
   title: String,
   subtitle: String,
   iconTint: Color = GoldPrimary,
+  trailingIcon: ImageVector = Icons.Default.ChevronRight,
+  modifier: Modifier = Modifier,
   onClick: () -> Unit
 ) {
   Row(
-    modifier = Modifier
+    modifier = modifier
       .fillMaxWidth()
+      .defaultMinSize(minHeight = 48.dp)
       .clip(RoundedCornerShape(8.dp))
       .clickable { onClick() }
       .padding(vertical = 8.dp),
@@ -1452,31 +1036,23 @@ fun AccountMenuRow(
       modifier = Modifier
         .size(36.dp)
         .clip(CircleShape)
-        .background(iconTint.copy(alpha = 0.15f)),
+        .background(iconTint.copy(alpha = 0.14f)),
       contentAlignment = Alignment.Center
     ) {
       Icon(imageVector = icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
     }
 
     Column(modifier = Modifier.weight(1f)) {
-      Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-      Text(subtitle, color = TextSecondaryDark, fontSize = 11.sp)
+      Text(title, color = PureBlack, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+      Text(
+        text = subtitle,
+        color = TextSecondaryLight,
+        fontSize = 11.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
     }
 
-    Icon(imageVector = Icons.Default.ChevronRight, contentDescription = null, tint = TextMutedDark, modifier = Modifier.size(18.dp))
-  }
-}
-
-@Composable
-fun FaqItem(question: String, answer: String) {
-  Card(
-    colors = CardDefaults.cardColors(containerColor = BlackCard),
-    border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
-    modifier = Modifier.fillMaxWidth()
-  ) {
-    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Text(question, fontWeight = FontWeight.Bold, color = GoldLight, fontSize = 13.sp)
-      Text(answer, color = TextSecondaryDark, fontSize = 12.sp, lineHeight = 16.sp)
-    }
+    Icon(imageVector = trailingIcon, contentDescription = null, tint = TextMutedLight, modifier = Modifier.size(18.dp))
   }
 }

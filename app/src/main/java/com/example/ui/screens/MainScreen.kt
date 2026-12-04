@@ -47,8 +47,6 @@ fun MainScreen(
   val cartItems by viewModel.cartItems.collectAsState()
   val notifications by viewModel.notifications.collectAsState()
   val isUserLoggedIn by viewModel.isUserLoggedIn.collectAsState()
-  val currentUser by viewModel.currentUser.collectAsState()
-  val isAdminLoggedIn by viewModel.isAdminLoggedIn.collectAsState()
   val authSuccessMessage by viewModel.authSuccessMessage.collectAsState()
   val isAiAssistantOpen by viewModel.isAiAssistantOpen.collectAsState()
   val spinStatus by viewModel.spinStatus.collectAsState()
@@ -79,7 +77,7 @@ fun MainScreen(
   // Screen level back handling
   BackHandler(enabled = currentScreen != "main") {
     when (currentScreen) {
-      "product_detail", "checkout", "admin_portal", "order_confirmation", "flash_sale" -> {
+      "product_detail", "checkout", "order_confirmation", "flash_sale" -> {
         viewModel.currentScreen.value = "main"
       }
       "orders" -> {
@@ -248,38 +246,25 @@ fun MainScreen(
       )
     }
 
-    "admin_portal" -> {
-      val isAdmin = isUserLoggedIn && currentUser?.role?.equals("admin", ignoreCase = true) == true
-      if (isAdmin) {
-        AdminDashboardScreen(
-          viewModel = viewModel,
-          onExitAdmin = { viewModel.currentScreen.value = "main" }
-        )
-      } else {
-        LaunchedEffect(Unit) {
-          viewModel.currentScreen.value = "main"
-        }
-      }
-    }
-
     "main" -> {
       val navItems = listOf(
         NavItem(localizedString("nav_home"), Icons.Filled.Home, Icons.Outlined.Home),
-        NavItem(localizedString("nav_categories"), Icons.Filled.Category, Icons.Outlined.Category),
+        NavItem(localizedString("nav_categories"), Icons.Filled.GridView, Icons.Outlined.GridView),
         NavItem(localizedString("nav_search"), Icons.Filled.Search, Icons.Outlined.Search),
         NavItem(localizedString("nav_cart"), Icons.Filled.ShoppingBag, Icons.Outlined.ShoppingBag, badgeCount = totalCartCount),
         NavItem(localizedString("nav_account"), Icons.Filled.Person, Icons.Outlined.Person)
       )
 
       Scaffold(
+        containerColor = PureWhite,
         snackbarHost = {
           SnackbarHost(
             hostState = snackbarHostState,
             snackbar = { data ->
               Snackbar(
                 snackbarData = data,
-                containerColor = BlackCard,
-                contentColor = Color.White,
+                containerColor = PureBlack,
+                contentColor = PureWhite,
                 actionColor = GoldPrimary,
                 shape = RoundedCornerShape(10.dp)
               )
@@ -311,16 +296,16 @@ fun MainScreen(
           Column(
             modifier = Modifier
               .fillMaxWidth()
-              .background(BlackSurface)
+              .background(PureWhite)
           ) {
             AdMobBanner(
               adUnitId = "ca-app-pub-2503424820673070/9507910575",
               modifier = Modifier.fillMaxWidth()
             )
-            HorizontalDivider(color = BlackCardBorder, thickness = 0.5.dp)
+            HorizontalDivider(color = LightDivider, thickness = 1.dp)
             NavigationBar(
-              containerColor = BlackSurface,
-              tonalElevation = 8.dp,
+              containerColor = PureWhite,
+              tonalElevation = 0.dp,
               modifier = Modifier.fillMaxWidth()
             ) {
               navItems.forEachIndexed { index, item ->
@@ -335,7 +320,7 @@ fun MainScreen(
                         if (item.badgeCount > 0) {
                           Badge(
                             containerColor = GoldPrimary,
-                            contentColor = BlackMain
+                            contentColor = PureBlack
                           ) {
                             Text("${item.badgeCount}", fontWeight = FontWeight.Bold, fontSize = 9.sp)
                           }
@@ -345,7 +330,7 @@ fun MainScreen(
                       Icon(
                         imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
                         contentDescription = item.title,
-                        tint = if (isSelected) GoldPrimary else TextSecondaryDark,
+                        tint = if (isSelected) GoldPrimary else PureBlack,
                         modifier = Modifier.size(22.dp)
                       )
                     }
@@ -355,8 +340,8 @@ fun MainScreen(
                     Text(
                       text = item.title,
                       fontSize = 9.sp,
-                      fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                      color = if (isSelected) GoldPrimary else TextSecondaryDark,
+                      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                      color = if (isSelected) GoldPrimary else PureBlack,
                       maxLines = 1,
                       softWrap = false,
                       letterSpacing = (-0.5).sp,
@@ -365,11 +350,11 @@ fun MainScreen(
                     )
                   },
                   colors = NavigationBarItemDefaults.colors(
-                    indicatorColor = GoldPrimary.copy(alpha = 0.15f),
+                    indicatorColor = GoldPrimary.copy(alpha = 0.14f),
                     selectedIconColor = GoldPrimary,
-                    unselectedIconColor = TextSecondaryDark,
+                    unselectedIconColor = PureBlack,
                     selectedTextColor = GoldPrimary,
-                    unselectedTextColor = TextSecondaryDark
+                    unselectedTextColor = PureBlack
                   )
                 )
               }
@@ -425,9 +410,6 @@ fun MainScreen(
               },
               onNavigateToWishlist = {
                 viewModel.selectedTab.value = 2 // Search/Wishlist explore
-              },
-              onNavigateToAdmin = {
-                viewModel.currentScreen.value = "admin_portal"
               }
             )
           }
@@ -450,8 +432,8 @@ fun MainScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
               ) {
-                Icon(Icons.Outlined.Compare, contentDescription = null, tint = BlackMain, modifier = Modifier.size(18.dp))
-                Text("Compare (${compareProducts.size})", color = BlackMain, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                Icon(Icons.Outlined.Compare, contentDescription = null, tint = PureBlack, modifier = Modifier.size(18.dp))
+                Text("Compare (${compareProducts.size})", color = PureBlack, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
               }
             }
           }
@@ -464,8 +446,8 @@ fun MainScreen(
             )
           }
 
-          // Floating AI Assistant Button (Hidden on Cart tab to ensure it never covers the shopping cart or checkout)
-          if (selectedTab != 3) {
+          // Floating AI Assistant Button (Shown ONLY on the App Home Screen)
+          if (currentScreen == "main" && selectedTab == 0) {
             FloatingAiAssistantButton(
               onClick = { viewModel.openAiAssistant() },
               modifier = Modifier.align(Alignment.BottomEnd)

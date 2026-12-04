@@ -26,6 +26,15 @@ const CORE_TABLES = [
   "product_reviews",
   "customer_profiles",
   "device_tokens",
+  "couriers",
+  "cart_items",
+  "wishlist_items",
+  "saved_addresses",
+  "product_alerts",
+  "spin_settings",
+  "spin_prizes",
+  "spin_attempts",
+  "spin_coupons",
 ];
 
 const REQUIRED_COLUMNS: Record<string, string[]> = {
@@ -43,6 +52,15 @@ const REQUIRED_COLUMNS: Record<string, string[]> = {
   product_reviews: ["id", "product_id", "customer_name", "rating", "review_text", "is_approved"],
   customer_profiles: ["uid", "email", "full_name", "phone", "city", "total_orders", "total_spend"],
   device_tokens: ["device_id", "fcm_token", "notifications_enabled", "platform"],
+  couriers: ["code", "name", "tracking_url_template", "is_active"],
+  cart_items: ["id", "user_id", "product_id", "quantity"],
+  wishlist_items: ["id", "user_id", "product_id"],
+  saved_addresses: ["user_uid", "full_name", "phone", "address", "city"],
+  product_alerts: ["id", "user_uid", "product_id", "alert_type", "is_active"],
+  spin_settings: ["id", "enabled", "show_on_homepage", "cooldown_hours"],
+  spin_prizes: ["id", "label", "result_kind", "weight", "is_active"],
+  spin_attempts: ["id", "user_id", "result_kind", "label"],
+  spin_coupons: ["code", "user_id", "kind", "expires_at", "is_used"],
 };
 
 const IDEMPOTENT_MIGRATION_SQL = `
@@ -652,7 +670,7 @@ CREATE POLICY "Read own or admin order_items" ON public.order_items
     public.is_arshad_admin()
     OR EXISTS (
       SELECT 1 FROM public.orders o
-      WHERE (o.id::TEXT = order_id::TEXT OR (o.order_number <> '' AND o.order_number = order_number)) AND (
+      WHERE (o.id::TEXT = order_items.order_id::TEXT OR (o.order_number <> '' AND o.order_number = order_items.order_number)) AND (
         auth.uid() IS NOT NULL AND (
           o.user_id = auth.uid()::TEXT
           OR LOWER(o.customer_email) = LOWER(COALESCE(auth.jwt() ->> 'email', ''))
@@ -865,6 +883,114 @@ BEGIN
 EXCEPTION
   WHEN OTHERS THEN NULL;
 END $$;
+
+CREATE TABLE IF NOT EXISTS public.couriers (
+  id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
+  code TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  tracking_url_template TEXT NOT NULL DEFAULT '',
+  logo_url TEXT NOT NULL DEFAULT '',
+  helpline TEXT NOT NULL DEFAULT '',
+  is_custom BOOLEAN NOT NULL DEFAULT FALSE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.cart_items (
+  id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
+  user_id TEXT NOT NULL,
+  product_id TEXT NOT NULL DEFAULT '',
+  product_numeric_id BIGINT NOT NULL DEFAULT 0,
+  selected_size TEXT NOT NULL DEFAULT '',
+  selected_color TEXT NOT NULL DEFAULT '',
+  quantity INTEGER NOT NULL DEFAULT 1,
+  added_at_ms BIGINT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, product_id, selected_size, selected_color)
+);
+
+CREATE TABLE IF NOT EXISTS public.wishlist_items (
+  id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
+  user_id TEXT NOT NULL,
+  product_id TEXT NOT NULL DEFAULT '',
+  product_numeric_id BIGINT NOT NULL DEFAULT 0,
+  added_at_ms BIGINT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_id, product_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.saved_addresses (
+  user_uid TEXT PRIMARY KEY,
+  full_name TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  email TEXT NOT NULL DEFAULT '',
+  address TEXT NOT NULL DEFAULT '',
+  city TEXT NOT NULL DEFAULT 'Karachi',
+  area TEXT NOT NULL DEFAULT '',
+  postal_code TEXT NOT NULL DEFAULT '',
+  is_default BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_at_ms BIGINT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.product_alerts (
+  id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::TEXT,
+  user_uid TEXT NOT NULL,
+  product_id TEXT NOT NULL DEFAULT '',
+  product_numeric_id BIGINT NOT NULL DEFAULT 0,
+  product_name TEXT NOT NULL DEFAULT '',
+  alert_type TEXT NOT NULL DEFAULT 'PRICE_DROP',
+  target_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+  current_price DOUBLE PRECISION NOT NULL DEFAULT 0,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at_ms BIGINT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (user_uid, product_id, alert_type)
+);
+
+CREATE TABLE IF NOT EXISTS public.spin_settings (
+  id INTEGER PRIMARY KEY DEFAULT 1,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  show_on_homepage BOOLEAN NOT NULL DEFAULT TRUE,
+  campaign_start TIMESTAMPTZ,
+  campaign_end TIMESTAMPTZ,
+  cooldown_hours INTEGER NOT NULL DEFAULT 24,
+  coupon_validity_days INTEGER NOT NULL DEFAULT 7,
+  min_order_amount DOUBLE PRECISION NOT NULL DEFAULT 1500,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.spin_prizes (
+  id INTEGER PRIMARY KEY,
+  label TEXT NOT NULL,
+  result_kind TEXT NOT NULL,
+  discount_percent DOUBLE PRECISION NOT NULL DEFAULT 0,
+  weight INTEGER NOT NULL DEFAULT 10,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS public.spin_attempts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL,
+  prize_id INTEGER,
+  result_kind TEXT NOT NULL,
+  label TEXT NOT NULL,
+  coupon_code TEXT,
+  spun_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.spin_coupons (
+  code TEXT PRIMARY KEY,
+  user_id UUID NOT NULL,
+  spin_id UUID,
+  kind TEXT NOT NULL,
+  discount_percent DOUBLE PRECISION NOT NULL DEFAULT 0,
+  min_order_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+  expires_at TIMESTAMPTZ NOT NULL,
+  is_used BOOLEAN NOT NULL DEFAULT FALSE,
+  used_at TIMESTAMPTZ,
+  order_id TEXT
+);
 
 NOTIFY pgrst, 'reload schema';
 `;

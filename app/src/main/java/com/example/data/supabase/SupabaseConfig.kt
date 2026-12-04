@@ -17,6 +17,7 @@ class SupabaseConfig(context: Context) {
     private const val KEY_AUTH_REFRESH_TOKEN = "supabase_auth_refresh_token"
     private const val KEY_AUTH_EXPIRES_AT_MS = "supabase_auth_expires_at_ms"
     private const val KEY_AUTH_EMAIL = "supabase_auth_email"
+    private const val KEY_AUTH_USER_ID = "supabase_auth_user_id"
     const val DEFAULT_STORAGE_BUCKET = "products"
   }
 
@@ -41,9 +42,18 @@ class SupabaseConfig(context: Context) {
     val saved = prefs.getString(KEY_ANON_KEY, null)
     if (!saved.isNullOrBlank()) return saved.trim()
 
+    val publishableKey = try {
+      BuildConfig.SUPABASE_PUBLISHABLE_KEY
+    } catch (_: Throwable) {
+      ""
+    }
+    if (publishableKey.isNotBlank() && !publishableKey.contains("placeholder", ignoreCase = true)) {
+      return publishableKey.trim()
+    }
+
     return try {
       val buildKey = BuildConfig.SUPABASE_ANON_KEY
-      if (buildKey.isNotBlank() && !buildKey.contains("placeholder_anon_key")) {
+      if (buildKey.isNotBlank() && !buildKey.contains("placeholder", ignoreCase = true)) {
         buildKey.trim()
       } else {
         saved ?: ""
@@ -61,7 +71,8 @@ class SupabaseConfig(context: Context) {
     accessToken: String,
     refreshToken: String,
     expiresInSeconds: Long,
-    email: String = ""
+    email: String = "",
+    userId: String = ""
   ) {
     val expiresAtMs = System.currentTimeMillis() + (expiresInSeconds.coerceAtLeast(60L) * 1000L)
     val editor = prefs.edit()
@@ -70,6 +81,9 @@ class SupabaseConfig(context: Context) {
       .putLong(KEY_AUTH_EXPIRES_AT_MS, expiresAtMs)
     if (email.isNotBlank()) {
       editor.putString(KEY_AUTH_EMAIL, email.trim().lowercase())
+    }
+    if (userId.isNotBlank()) {
+      editor.putString(KEY_AUTH_USER_ID, userId.trim())
     }
     editor.commit()
   }
@@ -81,6 +95,8 @@ class SupabaseConfig(context: Context) {
   fun getAuthExpiresAtMs(): Long = prefs.getLong(KEY_AUTH_EXPIRES_AT_MS, 0L)
 
   fun getAuthEmail(): String = prefs.getString(KEY_AUTH_EMAIL, "")?.trim().orEmpty()
+
+  fun getAuthUserId(): String = prefs.getString(KEY_AUTH_USER_ID, "")?.trim().orEmpty()
 
   fun hasValidAuthToken(nowMs: Long = System.currentTimeMillis()): Boolean {
     val token = getAuthAccessToken()
@@ -96,6 +112,7 @@ class SupabaseConfig(context: Context) {
       .remove(KEY_AUTH_REFRESH_TOKEN)
       .remove(KEY_AUTH_EXPIRES_AT_MS)
       .remove(KEY_AUTH_EMAIL)
+      .remove(KEY_AUTH_USER_ID)
       .commit()
   }
 
@@ -106,7 +123,7 @@ class SupabaseConfig(context: Context) {
       url.startsWith("http") &&
       key.isNotBlank() &&
       !url.contains("your-project.supabase.co") &&
-      !key.contains("placeholder_anon_key")
+      !key.contains("placeholder", ignoreCase = true)
   }
 
   fun saveCredentials(url: String, anonKey: String, bucket: String = DEFAULT_STORAGE_BUCKET) {
@@ -130,9 +147,21 @@ class SupabaseConfig(context: Context) {
     // If it's a relative path in Supabase Storage
     val baseUrl = getSupabaseUrl()
     if (baseUrl.isBlank()) return trimmed
-    val bucket = getStorageBucket()
     val cleanPath = trimmed.trimStart('/')
-    return "$baseUrl/storage/v1/object/public/$bucket/$cleanPath"
+    val knownBucketPrefixes = listOf(
+      "banners/",
+      "categories/",
+      "avatars/",
+      "return-proofs/",
+      "products/",
+      "product-images/"
+    )
+    return if (knownBucketPrefixes.any { cleanPath.startsWith(it, ignoreCase = true) }) {
+      "$baseUrl/storage/v1/object/public/$cleanPath"
+    } else {
+      val bucket = getStorageBucket()
+      "$baseUrl/storage/v1/object/public/$bucket/$cleanPath"
+    }
   }
 
   private fun cleanUrl(url: String): String {

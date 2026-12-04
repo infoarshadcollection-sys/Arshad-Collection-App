@@ -141,11 +141,9 @@ Deno.serve(async (req) => {
     const user = data.user;
     const email = (user.email ?? "").trim().toLowerCase();
     const appRole = String(user.app_metadata?.role ?? "").trim().toLowerCase();
-    const userRole = String(user.user_metadata?.role ?? "").trim().toLowerCase();
 
     const isAdmin =
       appRole === "admin" ||
-      userRole === "admin" ||
       (email.length > 0 && ADMIN_EMAIL_ALLOWLIST.has(email));
 
     const serviceAccount = JSON.parse(rawServiceAccount) as ServiceAccount;

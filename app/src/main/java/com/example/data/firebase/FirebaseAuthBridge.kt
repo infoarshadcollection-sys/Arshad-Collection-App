@@ -7,7 +7,6 @@ import com.example.data.supabase.SupabaseConfig
 import com.example.util.FirebaseTelemetryManager
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -28,20 +27,18 @@ sealed class FirebaseAuthBridgeState {
   data class Authenticated(
     val uid: String,
     val email: String,
-    val isAdmin: Boolean,
     val expiresAtMs: Long,
     val authProvider: String = "CUSTOM_TOKEN"
   ) : FirebaseAuthBridgeState()
   data class Error(
     val message: String,
-    val isBridgeMissingConfig: Boolean = false,
-    val needsGoogleSignIn: Boolean = false
+    val isBridgeMissingConfig: Boolean = false
   ) : FirebaseAuthBridgeState()
 }
 
 /**
- * Coordinates Firebase Authentication via either:
- * 1) Active Firebase Auth session (Google Sign-In via Credential Manager OR cached Custom Token)
+ * Coordinates essential Firebase backend authentication via:
+ * 1) Active Firebase Auth session (cached Custom Token)
  * 2) Server-side `firebase-auth-bridge` Supabase Edge Function when deployed
  *
  * Never stores service account credentials or mints tokens on the device.
@@ -53,7 +50,6 @@ class FirebaseAuthBridge(
 ) {
   companion object {
     private const val TAG = "FirebaseAuthBridge"
-    private const val PROVIDER_GOOGLE = "GOOGLE"
     private const val PROVIDER_CUSTOM_TOKEN = "CUSTOM_TOKEN"
   }
 
@@ -88,9 +84,6 @@ class FirebaseAuthBridge(
     forceRefreshToken: Boolean
   ): FirebaseAuthBridgeState.Authenticated {
     val tokenResult = fbUser.getIdToken(forceRefreshToken).awaitResult()
-    val hasGoogleProvider = fbUser.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }
-    val claimAdmin = (tokenResult.claims["isAdmin"] as? Boolean) == true
-    val verifiedEmailAdmin = fbUser.isEmailVerified && FirebaseGoogleAuthHelper.isAuthorizedAdminEmail(fbUser.email)
     val expiresAtMs = if (tokenResult.expirationTimestamp > 0L) {
       // GetTokenResult#expirationTimestamp is in seconds since epoch if < 10^12, else ms
       if (tokenResult.expirationTimestamp < 1_000_000_000_000L) {
@@ -104,14 +97,13 @@ class FirebaseAuthBridge(
     return FirebaseAuthBridgeState.Authenticated(
       uid = fbUser.uid,
       email = fbUser.email.orEmpty(),
-      isAdmin = claimAdmin || verifiedEmailAdmin,
       expiresAtMs = expiresAtMs,
-      authProvider = if (hasGoogleProvider) PROVIDER_GOOGLE else PROVIDER_CUSTOM_TOKEN
+      authProvider = PROVIDER_CUSTOM_TOKEN
     )
   }
 
   /**
-   * Immediately updates bridge state after interactive or silent Google Sign-In completes.
+   * Synchronizes bridge state with an existing Firebase Auth session if available.
    */
   suspend fun syncFromCurrentFirebaseUser(forceRefreshToken: Boolean = true): FirebaseAuthBridgeState =
     withContext(Dispatchers.IO) {
@@ -140,8 +132,7 @@ class FirebaseAuthBridge(
         throw e
       } catch (e: Exception) {
         val err = FirebaseAuthBridgeState.Error(
-          message = e.message ?: "Unable to verify Firebase Google session.",
-          needsGoogleSignIn = true
+          message = e.message ?: "Unable to verify Firebase backend session."
         )
         _state.value = err
         err
@@ -149,7 +140,7 @@ class FirebaseAuthBridge(
     }
 
   /**
-   * Ensures FirebaseAuth holds a live, non-expired session (Google Sign-In OR Custom Token from Edge Function).
+   * Ensures FirebaseAuth holds a live, non-expired Custom Token session from the backend bridge.
    */
   suspend fun ensureAuthenticated(forceRefresh: Boolean = false): Result<FirebaseAuthBridgeState.Authenticated> =
     withContext(Dispatchers.IO) {
@@ -167,7 +158,6 @@ class FirebaseAuthBridge(
       }
 
       if (currentFbUser != null) {
-        val hasGoogleProvider = currentFbUser.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }
         // Reuse valid cached session quickly when not forcing refresh
         if (!forceRefresh &&
           existingState != null &&
@@ -177,22 +167,15 @@ class FirebaseAuthBridge(
           return@withContext Result.success(existingState)
         }
 
-        // If signed in with Google (direct Firebase Auth) OR not forcing custom-token re-exchange,
-        // hydrate directly from Firebase Auth without hitting Supabase firebase-auth-bridge.
-        if (hasGoogleProvider || !forceRefresh) {
+        if (!forceRefresh) {
           try {
-            val authed = hydrateFromFirebaseUser(currentFbUser, forceRefreshToken = forceRefresh)
+            val authed = hydrateFromFirebaseUser(currentFbUser, forceRefreshToken = false)
             _state.value = authed
             return@withContext Result.success(authed)
           } catch (e: CancellationException) {
             throw e
           } catch (e: Exception) {
             Log.w(TAG, "Direct Firebase token refresh failed, will evaluate bridge fallback: ${e.message}")
-            if (hasGoogleProvider) {
-              val err = e.message ?: "Google Firebase session expired. Please sign in with Google again."
-              _state.value = FirebaseAuthBridgeState.Error(err, needsGoogleSignIn = true)
-              return@withContext Result.failure(IllegalStateException(err))
-            }
           }
         }
       }
@@ -200,15 +183,15 @@ class FirebaseAuthBridge(
       val config = supabaseConfig
       val client = supabaseClient
       if (config == null || client == null || !config.isConfigured()) {
-        val err = "Tap 'Sign in with Google' to authorize Firebase Cloud sync on this device."
-        _state.value = FirebaseAuthBridgeState.Error(err, isBridgeMissingConfig = true, needsGoogleSignIn = true)
+        val err = "Firebase authentication bridge requires a configured backend connection."
+        _state.value = FirebaseAuthBridgeState.Error(err, isBridgeMissingConfig = true)
         return@withContext Result.failure(IllegalStateException(err))
       }
 
       val accessToken = client.getActiveUserAccessToken()
       if (accessToken.isNullOrBlank()) {
-        val err = "Sign in with Google or your store account to authorize Firebase Cloud writes."
-        _state.value = FirebaseAuthBridgeState.Error(err, needsGoogleSignIn = true)
+        val err = "Please sign in to your Arshad Collection account to continue."
+        _state.value = FirebaseAuthBridgeState.Error(err)
         return@withContext Result.failure(SecurityException(err))
       }
 
@@ -230,13 +213,11 @@ class FirebaseAuthBridge(
             val code = parsedErr?.optString("code").orEmpty()
             val missingBridge = resp.code == 404 || resp.code == 503 || code == "FIREBASE_BRIDGE_NOT_CONFIGURED"
             val msg = when {
-              resp.code == 404 ->
-                "Tap 'Sign in with Google' to authorize Firebase Cloud writes directly (Edge Function 'firebase-auth-bridge' is not deployed on Supabase)."
-              resp.code == 503 || code == "FIREBASE_BRIDGE_NOT_CONFIGURED" ->
-                "Tap 'Sign in with Google' to authorize Firebase Cloud writes directly."
+              missingBridge ->
+                "Firebase backend auth bridge is unavailable on this server."
               resp.code == 401 ->
                 parsedErr?.optString("error").orEmpty().ifBlank {
-                  "Supabase session expired. Tap 'Sign in with Google' or sign in again."
+                  "Session expired. Please sign in to your store account again."
                 }
               else ->
                 parsedErr?.optString("error").orEmpty().ifBlank {
@@ -245,8 +226,7 @@ class FirebaseAuthBridge(
             }
             _state.value = FirebaseAuthBridgeState.Error(
               message = msg,
-              isBridgeMissingConfig = missingBridge,
-              needsGoogleSignIn = true
+              isBridgeMissingConfig = missingBridge
             )
             return@withContext Result.failure(IllegalStateException(msg))
           }
@@ -256,35 +236,32 @@ class FirebaseAuthBridge(
         val customToken = responseJson.optString("customToken").trim()
         val uid = responseJson.optString("uid").trim()
         val email = responseJson.optString("email").trim()
-        val isAdmin = responseJson.optBoolean("isAdmin", false)
         val expiresAtMs = responseJson.optLong("expiresAtMs", System.currentTimeMillis() + 3_600_000L)
 
         if (customToken.isBlank() || uid.isBlank()) {
-          val msg = "Invalid Firebase token returned from firebase-auth-bridge. Please sign in with Google."
-          _state.value = FirebaseAuthBridgeState.Error(msg, needsGoogleSignIn = true)
+          val msg = "Invalid Firebase token returned from firebase-auth-bridge."
+          _state.value = FirebaseAuthBridgeState.Error(msg)
           return@withContext Result.failure(IllegalStateException(msg))
         }
 
         FirebaseAuth.getInstance().signInWithCustomToken(customToken).awaitResult()
-        // Force refresh ID token so custom claims (`isAdmin`) are immediately stamped for Firestore rules
         FirebaseAuth.getInstance().currentUser?.getIdToken(true)?.awaitResult()
 
         val authed = FirebaseAuthBridgeState.Authenticated(
           uid = uid,
           email = email,
-          isAdmin = isAdmin,
           expiresAtMs = expiresAtMs,
           authProvider = PROVIDER_CUSTOM_TOKEN
         )
         _state.value = authed
-        Log.d(TAG, "Authenticated Firebase custom token for uid=$uid (isAdmin=$isAdmin)")
+        Log.d(TAG, "Authenticated Firebase custom token for uid=$uid")
         Result.success(authed)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        val msg = e.message ?: "Failed to initialize Firebase Cloud session. Try signing in with Google."
+        val msg = e.message ?: "Failed to initialize Firebase Cloud session."
         Log.w(TAG, "Firebase auth bridge failed: $msg")
-        _state.value = FirebaseAuthBridgeState.Error(msg, needsGoogleSignIn = true)
+        _state.value = FirebaseAuthBridgeState.Error(msg)
         Result.failure(e)
       }
     }
@@ -299,7 +276,6 @@ class FirebaseAuthBridge(
           Log.w(TAG, "FirebaseAuth signOut skipped: ${e.message}")
         }
       }
-      FirebaseGoogleAuthHelper.clearCredentialStateSafely(context)
     }
   }
 }

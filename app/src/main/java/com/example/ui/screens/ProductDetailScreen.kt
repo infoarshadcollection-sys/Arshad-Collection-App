@@ -36,7 +36,6 @@ import com.example.ui.components.ArshadTopBar
 import com.example.ui.components.ProductImageView
 import com.example.ui.theme.*
 import android.widget.Toast
-import com.example.ui.components.DeliveryCheckerWidget
 import com.example.ui.components.ProductCard
 import com.example.util.localizedString
 import com.example.ui.viewmodel.ShopViewModel
@@ -78,10 +77,10 @@ fun ProductDetailScreen(
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .background(BlackMain),
+        .background(PureWhite),
       contentAlignment = Alignment.Center
     ) {
-      Text("Product not found", color = Color.White)
+      Text("Product not found", color = PureBlack)
     }
     return
   }
@@ -118,6 +117,7 @@ fun ProductDetailScreen(
   var reviewText by remember { mutableStateOf("") }
 
   Scaffold(
+    containerColor = PureWhite,
     topBar = {
       ArshadTopBar(
         title = product.name,
@@ -132,9 +132,9 @@ fun ProductDetailScreen(
     bottomBar = {
       // Bottom Action Bar: WhatsApp Inquiry + Add to Cart + Buy Now
       Surface(
-        color = BlackSurface,
+        color = PureWhite,
         shadowElevation = 8.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LightDivider),
         modifier = Modifier.fillMaxWidth()
       ) {
         Row(
@@ -183,14 +183,15 @@ fun ProductDetailScreen(
               .height(48.dp),
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(
-              containerColor = BlackSurfaceVariant,
-              contentColor = GoldPrimary
+              containerColor = LightGoldTint,
+              contentColor = PureBlack
             ),
             border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary)
           ) {
             Icon(
               imageVector = Icons.Outlined.AddShoppingCart,
               contentDescription = null,
+              tint = GoldDark,
               modifier = Modifier.size(18.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
@@ -214,7 +215,7 @@ fun ProductDetailScreen(
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(
               containerColor = GoldPrimary,
-              contentColor = BlackMain
+              contentColor = PureBlack
             )
           ) {
             Text(
@@ -239,9 +240,9 @@ fun ProductDetailScreen(
       if (addedToCartSnackbar) {
         item {
           Surface(
-            color = GreenStock.copy(alpha = 0.2f),
+            color = Color(0xFFECFDF5),
             shape = RoundedCornerShape(8.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, GreenStock),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF10B981)),
             modifier = Modifier
               .fillMaxWidth()
               .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -255,12 +256,12 @@ fun ProductDetailScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
               ) {
-                Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, tint = GreenStock, modifier = Modifier.size(16.dp))
-                Text("Item added to cart!", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, tint = Color(0xFF059669), modifier = Modifier.size(16.dp))
+                Text("Item added to cart!", color = Color(0xFF065F46), fontSize = 12.sp, fontWeight = FontWeight.Bold)
               }
               Text(
                 text = "View Cart",
-                color = GoldPrimary,
+                color = GoldDark,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { onCartClick() }
@@ -278,7 +279,7 @@ fun ProductDetailScreen(
           modifier = Modifier
             .fillMaxWidth()
             .height(320.dp)
-            .background(BlackSurface)
+            .background(LightSurfaceVariant)
         ) {
           ProductImageView(
             imageSource = currentImageName,
@@ -311,12 +312,13 @@ fun ProductDetailScreen(
               .align(Alignment.TopEnd)
               .padding(12.dp)
               .size(40.dp)
-              .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+              .background(PureWhite.copy(alpha = 0.92f), CircleShape)
+              .border(1.dp, LightCardBorder, CircleShape)
           ) {
             Icon(
               imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
               contentDescription = "Wishlist",
-              tint = if (isWishlisted) RedDiscount else Color.White,
+              tint = if (isWishlisted) RedDiscount else PureBlack,
               modifier = Modifier.size(22.dp)
             )
           }
@@ -339,7 +341,7 @@ fun ProductDetailScreen(
                   .clip(RoundedCornerShape(8.dp))
                   .border(
                     width = if (activeImageIndex == index) 2.dp else 1.dp,
-                    color = if (activeImageIndex == index) GoldPrimary else BlackCardBorder,
+                    color = if (activeImageIndex == index) GoldPrimary else LightCardBorder,
                     shape = RoundedCornerShape(8.dp)
                   )
                   .clickable { activeImageIndex = index }
@@ -372,7 +374,7 @@ fun ProductDetailScreen(
             Text(
               text = product.brand.uppercase(),
               style = MaterialTheme.typography.labelMedium,
-              color = GoldPrimary,
+              color = GoldDark,
               fontWeight = FontWeight.Bold,
               letterSpacing = 1.sp
             )
@@ -380,7 +382,7 @@ fun ProductDetailScreen(
             Text(
               text = "SKU: ${product.sku}",
               style = MaterialTheme.typography.labelSmall,
-              color = TextMutedDark
+              color = TextMutedLight
             )
           }
 
@@ -389,17 +391,40 @@ fun ProductDetailScreen(
             style = MaterialTheme.typography.titleLarge,
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.Bold,
-            color = Color.White
+            color = PureBlack
           )
 
-          // Rating Row
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-          ) {
-            Icon(imageVector = Icons.Default.Star, contentDescription = null, tint = GoldWarm, modifier = Modifier.size(16.dp))
-            Text("${product.rating}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Text("(${product.reviewCount} customer reviews)", color = TextSecondaryDark, fontSize = 13.sp)
+          // Rating Row (shown ONLY when genuine customer reviews exist)
+          val displayReviewCount = if (reviews.isNotEmpty()) reviews.size else product.reviewCount
+          val displayRating = remember(reviews, product.rating, product.reviewCount) {
+            when {
+              reviews.isNotEmpty() -> {
+                val avg = reviews.map { it.rating.toDouble() }.average()
+                (kotlin.math.round(avg * 10.0) / 10.0).toFloat()
+              }
+              product.reviewCount > 0 && product.rating > 0f -> product.rating
+              else -> 0f
+            }
+          }
+          if (displayReviewCount > 0 && displayRating > 0f) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              modifier = Modifier.testTag("product_detail_rating_row")
+            ) {
+              Icon(imageVector = Icons.Default.Star, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(16.dp))
+              Text(
+                String.format(java.util.Locale.US, "%.1f", displayRating),
+                color = PureBlack,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp
+              )
+              Text(
+                if (displayReviewCount == 1) "(1 customer review)" else "($displayReviewCount customer reviews)",
+                color = TextSecondaryLight,
+                fontSize = 13.sp
+              )
+            }
           }
 
           Spacer(modifier = Modifier.height(4.dp))
@@ -418,7 +443,7 @@ fun ProductDetailScreen(
                 text = CurrencyFormatter.format(product.currentPrice),
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold,
-                color = GoldPrimary
+                color = PureBlack
               )
 
               if (product.salePrice != null && product.salePrice < product.price) {
@@ -426,7 +451,7 @@ fun ProductDetailScreen(
                   text = CurrencyFormatter.format(product.price),
                   style = MaterialTheme.typography.titleMedium,
                   textDecoration = TextDecoration.LineThrough,
-                  color = TextMutedDark
+                  color = TextMutedLight
                 )
               }
             }
@@ -434,13 +459,13 @@ fun ProductDetailScreen(
             // Stock Badge
             if (product.stock > 0) {
               Surface(
-                color = if (product.isLowStock) OrangeWarning.copy(alpha = 0.15f) else GreenStock.copy(alpha = 0.15f),
+                color = if (product.isLowStock) Color(0xFFFFF7ED) else Color(0xFFECFDF5),
                 shape = RoundedCornerShape(6.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, if (product.isLowStock) OrangeWarning else GreenStock)
+                border = androidx.compose.foundation.BorderStroke(1.dp, if (product.isLowStock) OrangeWarning else Color(0xFF10B981))
               ) {
                 Text(
                   text = if (product.isLowStock) "Only ${product.stock} Left" else "In Stock (${product.stock})",
-                  color = if (product.isLowStock) OrangeWarning else GreenStock,
+                  color = if (product.isLowStock) Color(0xFFC2410C) else Color(0xFF065F46),
                   fontSize = 11.sp,
                   fontWeight = FontWeight.Bold,
                   modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -448,7 +473,7 @@ fun ProductDetailScreen(
               }
             } else {
               Surface(
-                color = RedDiscount.copy(alpha = 0.15f),
+                color = Color(0xFFFEF2F2),
                 shape = RoundedCornerShape(6.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, RedDiscount)
               ) {
@@ -465,9 +490,9 @@ fun ProductDetailScreen(
 
           if (isOnActiveFlashSale && flashSaleSeconds > 0) {
             Surface(
-              color = GoldPrimary.copy(alpha = 0.14f),
+              color = LightGoldTint,
               shape = RoundedCornerShape(8.dp),
-              border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f))
+              border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary)
             ) {
               Row(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -477,12 +502,12 @@ fun ProductDetailScreen(
                 Icon(
                   imageVector = Icons.Default.FlashOn,
                   contentDescription = null,
-                  tint = GoldWarm,
+                  tint = GoldPrimary,
                   modifier = Modifier.size(16.dp)
                 )
                 Text(
                   text = "${homepageFlashSaleState.title.ifBlank { "Flash Sale" }} • Ends in ${com.example.data.model.FlashSaleCalculator.formatCountdownHhMmSs(flashSaleSeconds.toLong())}",
-                  color = GoldPrimary,
+                  color = GoldDark,
                   fontSize = 12.sp,
                   fontWeight = FontWeight.Bold
                 )
@@ -512,18 +537,19 @@ fun ProductDetailScreen(
             },
             shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.outlinedButtonColors(
-              contentColor = if (isCompared) GoldLight else Color.White
+              containerColor = if (isCompared) LightGoldTint else PureWhite,
+              contentColor = if (isCompared) GoldDark else PureBlack
             ),
             border = androidx.compose.foundation.BorderStroke(
               1.dp,
-              if (isCompared) GoldPrimary else BlackCardBorder
+              if (isCompared) GoldPrimary else LightCardBorder
             ),
             modifier = Modifier.weight(1f).height(38.dp)
           ) {
             Icon(
               imageVector = if (isCompared) Icons.Filled.Compare else Icons.Outlined.Compare,
               contentDescription = null,
-              tint = if (isCompared) GoldPrimary else Color.White,
+              tint = if (isCompared) GoldPrimary else PureBlack,
               modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
@@ -547,18 +573,19 @@ fun ProductDetailScreen(
             },
             shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.outlinedButtonColors(
-              contentColor = if (hasPriceAlert) GoldLight else Color.White
+              containerColor = if (hasPriceAlert) LightGoldTint else PureWhite,
+              contentColor = if (hasPriceAlert) GoldDark else PureBlack
             ),
             border = androidx.compose.foundation.BorderStroke(
               1.dp,
-              if (hasPriceAlert) GoldPrimary else BlackCardBorder
+              if (hasPriceAlert) GoldPrimary else LightCardBorder
             ),
             modifier = Modifier.weight(1f).height(38.dp)
           ) {
             Icon(
               imageVector = if (hasPriceAlert) Icons.Filled.NotificationsActive else Icons.Outlined.Notifications,
               contentDescription = null,
-              tint = if (hasPriceAlert) GoldPrimary else Color.White,
+              tint = if (hasPriceAlert) GoldPrimary else PureBlack,
               modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
@@ -583,18 +610,19 @@ fun ProductDetailScreen(
               },
               shape = RoundedCornerShape(8.dp),
               colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = if (hasStockAlert) GreenStock else Color.White
+                containerColor = if (hasStockAlert) Color(0xFFECFDF5) else PureWhite,
+                contentColor = if (hasStockAlert) Color(0xFF065F46) else PureBlack
               ),
               border = androidx.compose.foundation.BorderStroke(
                 1.dp,
-                if (hasStockAlert) GreenStock else BlackCardBorder
+                if (hasStockAlert) Color(0xFF10B981) else LightCardBorder
               ),
               modifier = Modifier.weight(1f).height(38.dp)
             ) {
               Icon(
                 imageVector = Icons.Outlined.Inventory2,
                 contentDescription = null,
-                tint = if (hasStockAlert) GreenStock else Color.White,
+                tint = if (hasStockAlert) Color(0xFF059669) else PureBlack,
                 modifier = Modifier.size(16.dp)
               )
               Spacer(modifier = Modifier.width(4.dp))
@@ -622,10 +650,10 @@ fun ProductDetailScreen(
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically
             ) {
-              Text("Select Size / Variant", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+              Text("Select Size / Variant", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
               Text(
                 text = "Size Guide",
-                color = GoldPrimary,
+                color = GoldDark,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
@@ -641,8 +669,8 @@ fun ProductDetailScreen(
                 Surface(
                   onClick = { viewModel.selectedSize.value = size },
                   shape = RoundedCornerShape(8.dp),
-                  color = if (isSelected) GoldPrimary else BlackSurfaceVariant,
-                  border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) GoldPrimary else BlackCardBorder),
+                  color = if (isSelected) GoldPrimary else LightSurfaceVariant,
+                  border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) GoldPrimary else LightCardBorder),
                   modifier = Modifier.height(40.dp)
                 ) {
                   Box(
@@ -651,7 +679,7 @@ fun ProductDetailScreen(
                   ) {
                     Text(
                       text = size,
-                      color = if (isSelected) BlackMain else Color.White,
+                      color = PureBlack,
                       fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                       fontSize = 13.sp
                     )
@@ -672,7 +700,7 @@ fun ProductDetailScreen(
               .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            Text("Select Color: $selectedColor", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+            Text("Select Color: $selectedColor", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
               items(product.colors) { color ->
@@ -680,8 +708,8 @@ fun ProductDetailScreen(
                 Surface(
                   onClick = { viewModel.selectedColor.value = color },
                   shape = RoundedCornerShape(8.dp),
-                  color = if (isSelected) GoldPrimary else BlackSurfaceVariant,
-                  border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) GoldPrimary else BlackCardBorder),
+                  color = if (isSelected) GoldPrimary else LightSurfaceVariant,
+                  border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) GoldPrimary else LightCardBorder),
                   modifier = Modifier.height(38.dp)
                 ) {
                   Box(
@@ -690,7 +718,7 @@ fun ProductDetailScreen(
                   ) {
                     Text(
                       text = color,
-                      color = if (isSelected) BlackMain else Color.White,
+                      color = PureBlack,
                       fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                       fontSize = 13.sp
                     )
@@ -711,14 +739,14 @@ fun ProductDetailScreen(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Text("Quantity", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+          Text("Quantity", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
 
           Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
               .clip(RoundedCornerShape(8.dp))
-              .background(BlackSurfaceVariant)
-              .border(1.dp, BlackCardBorder, RoundedCornerShape(8.dp))
+              .background(LightSurfaceVariant)
+              .border(1.dp, LightCardBorder, RoundedCornerShape(8.dp))
           ) {
             IconButton(
               onClick = {
@@ -726,12 +754,12 @@ fun ProductDetailScreen(
               },
               modifier = Modifier.size(36.dp)
             ) {
-              Icon(imageVector = Icons.Default.Remove, contentDescription = "Decrease", tint = Color.White, modifier = Modifier.size(16.dp))
+              Icon(imageVector = Icons.Default.Remove, contentDescription = "Decrease", tint = PureBlack, modifier = Modifier.size(16.dp))
             }
 
             Text(
               text = "$selectedQuantity",
-              color = Color.White,
+              color = PureBlack,
               fontWeight = FontWeight.Bold,
               modifier = Modifier.padding(horizontal = 12.dp)
             )
@@ -742,7 +770,7 @@ fun ProductDetailScreen(
               },
               modifier = Modifier.size(36.dp)
             ) {
-              Icon(imageVector = Icons.Default.Add, contentDescription = "Increase", tint = Color.White, modifier = Modifier.size(16.dp))
+              Icon(imageVector = Icons.Default.Add, contentDescription = "Increase", tint = PureBlack, modifier = Modifier.size(16.dp))
             }
           }
         }
@@ -754,18 +782,18 @@ fun ProductDetailScreen(
           modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
-          colors = CardDefaults.cardColors(containerColor = BlackCard),
-          border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+          colors = CardDefaults.cardColors(containerColor = PureWhite),
+          border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
           shape = RoundedCornerShape(12.dp)
         ) {
           Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            Text("Product Overview", color = GoldPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            Text("Product Overview", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
             Text(
               text = product.description,
-              color = TextSecondaryDark,
+              color = TextSecondaryLight,
               style = MaterialTheme.typography.bodyMedium,
               lineHeight = 22.sp
             )
@@ -773,16 +801,7 @@ fun ProductDetailScreen(
         }
       }
 
-      // 9. Delivery Availability Checker in Pakistan Card
-      item {
-        DeliveryCheckerWidget(
-          currentOrderAmount = product.currentPrice * selectedQuantity,
-          appSettings = appSettings,
-          modifier = Modifier.padding(horizontal = 16.dp)
-        )
-      }
-
-      // 10. Customer Reviews Section
+      // 9. Customer Reviews Section
       item {
         Column(
           modifier = Modifier
@@ -795,14 +814,14 @@ fun ProductDetailScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
           ) {
-            Text("Customer Reviews (${reviews.size})", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            Text("Customer Reviews (${reviews.size})", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
 
             Button(
               onClick = { showWriteReviewDialog = true },
               shape = RoundedCornerShape(8.dp),
               colors = ButtonDefaults.buttonColors(
-                containerColor = GoldPrimary.copy(alpha = 0.15f),
-                contentColor = GoldPrimary
+                containerColor = LightGoldTint,
+                contentColor = GoldDark
               ),
               border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary),
               contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -813,13 +832,13 @@ fun ProductDetailScreen(
           }
 
           if (reviews.isEmpty()) {
-            Text("No customer reviews yet. Be the first to leave a review!", color = TextMutedDark, fontSize = 13.sp)
+            Text("No customer reviews yet. Be the first to leave a review!", color = TextMutedLight, fontSize = 13.sp)
           } else {
             reviews.forEach { rev ->
               Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = BlackCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+                colors = CardDefaults.cardColors(containerColor = PureWhite),
+                border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
                 shape = RoundedCornerShape(10.dp)
               ) {
                 Column(
@@ -835,25 +854,25 @@ fun ProductDetailScreen(
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                      Text(rev.customerName, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
+                      Text(rev.customerName, fontWeight = FontWeight.Bold, color = PureBlack, fontSize = 13.sp)
                       if (rev.isVerifiedPurchase) {
                         Surface(
-                          color = GreenStock.copy(alpha = 0.2f),
+                          color = Color(0xFFECFDF5),
                           shape = RoundedCornerShape(4.dp)
                         ) {
-                          Text("Verified Buyer", color = GreenStock, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
+                          Text("Verified Buyer", color = Color(0xFF065F46), fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
                         }
                       }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                       repeat(rev.rating.toInt()) {
-                        Icon(imageVector = Icons.Default.Star, contentDescription = null, tint = GoldWarm, modifier = Modifier.size(12.dp))
+                        Icon(imageVector = Icons.Default.Star, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(12.dp))
                       }
                     }
                   }
 
-                  Text(rev.reviewText, color = TextSecondaryDark, fontSize = 13.sp, lineHeight = 18.sp)
+                  Text(rev.reviewText, color = TextSecondaryLight, fontSize = 13.sp, lineHeight = 18.sp)
                 }
               }
             }
@@ -872,7 +891,7 @@ fun ProductDetailScreen(
           ) {
             Text(
               text = "You May Also Like",
-              color = Color.White,
+              color = PureBlack,
               fontWeight = FontWeight.Bold,
               style = MaterialTheme.typography.titleMedium,
               modifier = Modifier.padding(horizontal = 16.dp)
@@ -908,7 +927,7 @@ fun ProductDetailScreen(
           ) {
             Text(
               text = "Recently Viewed",
-              color = Color.White,
+              color = PureBlack,
               fontWeight = FontWeight.Bold,
               style = MaterialTheme.typography.titleMedium,
               modifier = Modifier.padding(horizontal = 16.dp)
@@ -939,9 +958,9 @@ fun ProductDetailScreen(
   if (showWriteReviewDialog) {
     AlertDialog(
       onDismissRequest = { showWriteReviewDialog = false },
-      containerColor = BlackSurface,
+      containerColor = PureWhite,
       title = {
-        Text("Write a Review", color = GoldPrimary, fontWeight = FontWeight.Bold)
+        Text("Write a Review", color = PureBlack, fontWeight = FontWeight.Bold)
       },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -950,20 +969,26 @@ fun ProductDetailScreen(
             onValueChange = { reviewerName = it },
             label = { Text("Your Name (e.g. Tariq from Lahore)") },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedBorderColor = GoldPrimary,
+              unfocusedBorderColor = LightCardBorder,
+              focusedTextColor = PureBlack,
+              unfocusedTextColor = PureBlack
+            )
           )
 
           Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            Text("Rating:", color = Color.White)
+            Text("Rating:", color = PureBlack)
             (1..5).forEach { star ->
               IconButton(onClick = { reviewRating = star.toFloat() }, modifier = Modifier.size(32.dp)) {
                 Icon(
                   imageVector = if (star <= reviewRating) Icons.Default.Star else Icons.Outlined.StarBorder,
                   contentDescription = null,
-                  tint = GoldWarm
+                  tint = GoldPrimary
                 )
               }
             }
@@ -974,7 +999,13 @@ fun ProductDetailScreen(
             onValueChange = { reviewText = it },
             label = { Text("Your Feedback & Experience") },
             minLines = 3,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedBorderColor = GoldPrimary,
+              unfocusedBorderColor = LightCardBorder,
+              focusedTextColor = PureBlack,
+              unfocusedTextColor = PureBlack
+            )
           )
         }
       },
@@ -988,14 +1019,14 @@ fun ProductDetailScreen(
               reviewText = ""
             }
           },
-          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)
+          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = PureBlack)
         ) {
           Text("Submit Review", fontWeight = FontWeight.Bold)
         }
       },
       dismissButton = {
         TextButton(onClick = { showWriteReviewDialog = false }) {
-          Text("Cancel", color = TextSecondaryDark)
+          Text("Cancel", color = TextSecondaryLight)
         }
       }
     )
@@ -1005,53 +1036,53 @@ fun ProductDetailScreen(
   if (showSizeGuideDialog) {
     AlertDialog(
       onDismissRequest = { showSizeGuideDialog = false },
-      containerColor = BlackSurface,
+      containerColor = PureWhite,
       title = {
         Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
           Icon(Icons.Outlined.Straighten, contentDescription = null, tint = GoldPrimary)
-          Text("Arshad Collection Size Guide", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+          Text("Arshad Collection Size Guide", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 17.sp)
         }
       },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          Text("Eastern Apparel (Shalwar Kameez / Kurta / Abaya)", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+          Text("Eastern Apparel (Shalwar Kameez / Kurta / Abaya)", color = GoldDark, fontWeight = FontWeight.Bold, fontSize = 13.sp)
           Surface(
-            color = BlackCard,
+            color = LightSurfaceVariant,
             shape = RoundedCornerShape(8.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+            border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
             modifier = Modifier.fillMaxWidth()
           ) {
             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Text("• Small (S): Chest 38\" | Length 39\" | Shoulder 17\"", color = Color.White, fontSize = 11.sp)
-              Text("• Medium (M): Chest 40\" | Length 40\" | Shoulder 18\"", color = Color.White, fontSize = 11.sp)
-              Text("• Large (L): Chest 42\" | Length 41\" | Shoulder 19\"", color = Color.White, fontSize = 11.sp)
-              Text("• XL: Chest 44\" | Length 42\" | Shoulder 20\"", color = Color.White, fontSize = 11.sp)
+              Text("• Small (S): Chest 38\" | Length 39\" | Shoulder 17\"", color = PureBlack, fontSize = 11.sp)
+              Text("• Medium (M): Chest 40\" | Length 40\" | Shoulder 18\"", color = PureBlack, fontSize = 11.sp)
+              Text("• Large (L): Chest 42\" | Length 41\" | Shoulder 19\"", color = PureBlack, fontSize = 11.sp)
+              Text("• XL: Chest 44\" | Length 42\" | Shoulder 20\"", color = PureBlack, fontSize = 11.sp)
             }
           }
-          Text("Luxury Home Textiles (Bedsheets & Curtains)", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+          Text("Luxury Home Textiles (Bedsheets & Curtains)", color = GoldDark, fontWeight = FontWeight.Bold, fontSize = 13.sp)
           Surface(
-            color = BlackCard,
+            color = LightSurfaceVariant,
             shape = RoundedCornerShape(8.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+            border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
             modifier = Modifier.fillMaxWidth()
           ) {
             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              Text("• Single: 60\" x 90\" + 1 Pillow Cover", color = Color.White, fontSize = 11.sp)
-              Text("• Queen: 90\" x 98\" + 2 Pillow Covers", color = Color.White, fontSize = 11.sp)
-              Text("• King: 96\" x 108\" + 2 Pillow Covers", color = Color.White, fontSize = 11.sp)
+              Text("• Single: 60\" x 90\" + 1 Pillow Cover", color = PureBlack, fontSize = 11.sp)
+              Text("• Queen: 90\" x 98\" + 2 Pillow Covers", color = PureBlack, fontSize = 11.sp)
+              Text("• King: 96\" x 108\" + 2 Pillow Covers", color = PureBlack, fontSize = 11.sp)
             }
           }
-          Text("Traditional Footwear (Peshawari Chappal & Khussa)", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-          Text("• Standard PK/EU sizes 39 to 44 (Fits true to size).", color = TextSecondaryDark, fontSize = 11.sp)
+          Text("Traditional Footwear (Peshawari Chappal & Khussa)", color = GoldDark, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+          Text("• Standard PK/EU sizes 39 to 44 (Fits true to size).", color = TextSecondaryLight, fontSize = 11.sp)
         }
       },
       confirmButton = {
         Button(
           onClick = { showSizeGuideDialog = false },
-          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)
+          colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = PureBlack)
         ) {
           Text("Got it", fontWeight = FontWeight.Bold)
         }

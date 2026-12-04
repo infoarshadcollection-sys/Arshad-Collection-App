@@ -13,6 +13,7 @@ import com.example.data.model.CustomerOrder
 import com.example.data.model.DeliveryCalculator
 import com.example.data.model.DiscountType
 import com.example.data.model.FlashSale
+import com.example.data.model.FlashSaleCalculator
 import com.example.data.model.FlashSaleItem
 import com.example.data.model.FlashSaleStatus
 import com.example.data.model.HomeBanner
@@ -22,7 +23,6 @@ import com.example.data.model.Product
 import com.example.data.model.User
 import com.example.data.repository.ArshadRepository
 import com.example.data.supabase.SupabaseConfig
-import com.example.data.supabase.SupabaseMigrationSql
 import com.example.data.supabase.SupabaseTableMissingException
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.sun.net.httpserver.HttpExchange
@@ -35,6 +35,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -51,20 +52,11 @@ import java.util.concurrent.atomic.AtomicInteger
 class CentralizedSyncReconciliationTest {
 
   private lateinit var context: Application
-  private lateinit var adminDb: ArshadDatabase
   private lateinit var customerDb: ArshadDatabase
-  private lateinit var adminRepo: ArshadRepository
   private lateinit var customerRepo: ArshadRepository
   private lateinit var sharedFirebase: FakeFirebaseOperationsDataSource
   private lateinit var server: HttpServer
   private var baseUrl: String = ""
-
-  private val adminUser = User(
-    uid = "ac_admin_master_official",
-    username = "arshad_admin",
-    email = "info@arshadcollection.store",
-    role = "admin"
-  )
 
   private val remoteProducts = ConcurrentHashMap<String, JSONObject>()
   private val remoteCategories = ConcurrentHashMap<String, JSONObject>()
@@ -72,6 +64,8 @@ class CentralizedSyncReconciliationTest {
   private val remoteCoupons = ConcurrentHashMap<String, JSONObject>()
   private val remoteFlashSales = ConcurrentHashMap<String, JSONObject>()
   private val remoteOrders = ConcurrentHashMap<String, JSONObject>()
+  private val remoteReturnRequests = ConcurrentHashMap<String, JSONObject>()
+  private val remoteDeletionRequests = ConcurrentHashMap<String, JSONObject>()
   private var remoteSettings: JSONObject? = null
   private var remoteSiteSettings: JSONObject? = null
   private val forcedErrorCode = AtomicInteger(0)
@@ -108,18 +102,13 @@ class CentralizedSyncReconciliationTest {
       bucket = "products"
     )
 
-    adminDb = Room.inMemoryDatabaseBuilder(context, ArshadDatabase::class.java)
-      .allowMainThreadQueries()
-      .build()
     customerDb = Room.inMemoryDatabaseBuilder(context, ArshadDatabase::class.java)
       .allowMainThreadQueries()
       .build()
 
     sharedFirebase = FakeFirebaseOperationsDataSource()
-    adminRepo = ArshadRepository(adminDb, context, firebaseDataSourceOverride = sharedFirebase)
     customerRepo = ArshadRepository(customerDb, context, firebaseDataSourceOverride = sharedFirebase)
     runBlocking {
-      adminRepo.syncFirebaseAuthSession(adminUser)
       customerRepo.syncFirebaseAuthSession(
         User(uid = "cust-sync-1", username = "Customer", email = "cust@example.com", role = "customer")
       )
@@ -129,10 +118,8 @@ class CentralizedSyncReconciliationTest {
   @After
   fun tearDown() {
     runBlocking {
-      adminRepo.disconnectRealtimeAndJoin()
       customerRepo.disconnectRealtimeAndJoin()
     }
-    adminDb.close()
     customerDb.close()
     SupabaseConfig(context).clearCredentials()
     server.stop(0)
@@ -159,8 +146,18 @@ class CentralizedSyncReconciliationTest {
             return@createContext
           }
           fun propsFor(table: String): JSONObject {
+            val cols = when (table) {
+              "products" -> listOf("id", "name", "slug", "description", "short_description", "category_id", "sku", "price", "sale_price", "stock", "is_featured", "is_active", "sizes", "colors")
+              "categories" -> listOf("id", "name", "slug", "image_url", "subcategories", "sort_order", "is_active")
+              "banners" -> listOf("id", "title", "subtitle", "button_text", "target_category", "image_url", "sort_order", "is_active")
+              "coupons" -> listOf("code", "discount_type", "discount_value", "min_order_amount", "is_active")
+              "store_settings" -> listOf("id", "whatsapp_number", "support_email", "default_delivery_fee", "free_delivery_threshold")
+              "orders" -> listOf("order_number", "customer_name", "phone", "total", "status", "tracking_number", "courier")
+              "order_items" -> listOf("order_id", "product_id", "product_name", "quantity", "unit_price")
+              else -> listOf("id")
+            }
             val props = JSONObject()
-            SupabaseMigrationSql.REQUIRED_TABLE_COLUMNS[table].orEmpty().forEach { col ->
+            cols.forEach { col ->
               props.put(col, JSONObject())
             }
             return JSONObject().put("properties", props)
@@ -302,9 +299,10 @@ class CentralizedSyncReconciliationTest {
           handleCollection(ex, remoteOrders, keyField = "order_number", preReadBody = preReadBody)
         }
         path == "/rest/v1/order_items" -> sendJson(ex, 200, "[]")
+        path == "/rest/v1/couriers" -> sendJson(ex, 200, "[]")
         path == "/rest/v1/notifications" -> sendJson(ex, 200, "[]")
-        path == "/rest/v1/return_exchange_requests" -> sendJson(ex, 200, "[]")
-        path == "/rest/v1/account_deletion_requests" -> sendJson(ex, 200, "[]")
+        path == "/rest/v1/return_exchange_requests" -> handleCollection(ex, remoteReturnRequests, keyField = "id")
+        path == "/rest/v1/account_deletion_requests" -> handleCollection(ex, remoteDeletionRequests, keyField = "id")
         path == "/rest/v1/product_reviews" -> sendJson(ex, 200, "[]")
         path == "/rest/v1/customer_profiles" -> sendJson(ex, 200, "[]")
         else -> sendJson(ex, 404, """{"code":"PGRST205","message":"Table not found: $path"}""")
@@ -460,8 +458,8 @@ class CentralizedSyncReconciliationTest {
       assertEquals(0, freshDb.flashSaleDao().getAllFlashSalesSync().size)
       assertEquals(0, freshDb.orderDao().getAllOrders().first().size)
 
-      // Essential infrastructure records still exist cleanly
-      assertNotNull(freshDb.userDao().getUserByUsername("arshad_admin"))
+      // Customer-only app never seeds admin credentials locally; couriers & settings still initialize
+      assertNull(freshDb.userDao().getUserByUsername("arshad_admin"))
       assertTrue(freshDb.courierDao().getCourierCount() > 0)
       assertNotNull(freshDb.settingsDao().getSettingsSync())
     } finally {
@@ -470,145 +468,101 @@ class CentralizedSyncReconciliationTest {
   }
 
   @Test
-  fun adminCrudWritesTwoWayToCentralSupabase_andSyncsIdenticallyToCustomerDevice() = runBlocking {
-    // 1. Admin creates a category, banner, coupon, 2 new products (id = 0L -> no PK collision), flash sale, and delivery settings
-    val categoryRes = adminRepo.saveCategory(
-      Category(
-        id = "festive",
-        name = "Festive Edit",
-        slug = "festive",
-        imageResName = "https://cdn.example.com/festive.jpg",
-        sortOrder = 1,
-        isActive = true
-      ),
-      adminUser
-    )
-    assertTrue(categoryRes.isSuccess)
+  fun centralCatalogBannersCouponsFlashSalesAndSettings_syncIdenticallyToCustomerDevice() = runBlocking {
+    // 1. Remote backend holds category, 2 products (1 active, 1 draft), banner, coupon, flash sale, and delivery settings
+    remoteCategories["festive"] = JSONObject()
+      .put("id", "festive")
+      .put("name", "Festive Edit")
+      .put("slug", "festive")
+      .put("image_url", "https://cdn.example.com/festive.jpg")
+      .put("sort_order", 1)
+      .put("is_active", true)
 
-    val prod1Res = adminRepo.saveProduct(
-      Product(
-        id = 0L,
-        supabaseId = "prod-royal-kurta",
-        name = "Royal Cotton Kurta",
-        slug = "royal-cotton-kurta",
-        description = "Handcrafted cotton",
-        shortDescription = "Premium cotton kurta",
-        categoryId = "festive",
-        sku = "AC-101",
-        images = listOf("https://cdn.example.com/kurta.jpg"),
-        price = 5000.0,
-        stock = 20,
-        isFeatured = true,
-        isActive = true
-      ),
-      adminUser
-    )
-    assertTrue(prod1Res.isSuccess)
-    val adminProd1Id = prod1Res.getOrThrow()
+    remoteProducts["prod-royal-kurta"] = JSONObject()
+      .put("id", "prod-royal-kurta")
+      .put("name", "Royal Cotton Kurta")
+      .put("slug", "royal-cotton-kurta")
+      .put("description", "Handcrafted cotton")
+      .put("short_description", "Premium cotton kurta")
+      .put("category_id", "festive")
+      .put("sku", "AC-101")
+      .put("images", JSONArray().put("https://cdn.example.com/kurta.jpg"))
+      .put("price", 5000.0)
+      .put("stock", 20)
+      .put("is_featured", true)
+      .put("is_active", true)
 
-    val prod2Res = adminRepo.saveProduct(
-      Product(
-        id = 0L,
-        supabaseId = "prod-draft-shawl",
-        name = "Unreleased Shawl Draft",
-        slug = "unreleased-shawl-draft",
-        description = "Draft item",
-        shortDescription = "Draft",
-        categoryId = "festive",
-        sku = "AC-102",
-        images = emptyList(),
-        price = 8000.0,
-        stock = 5,
-        isActive = false
-      ),
-      adminUser
-    )
-    assertTrue(prod2Res.isSuccess)
-    val adminProd2Id = prod2Res.getOrThrow()
-    assertTrue("Multiple newly created products must receive distinct Room IDs", adminProd1Id != adminProd2Id)
+    remoteProducts["prod-draft-shawl"] = JSONObject()
+      .put("id", "prod-draft-shawl")
+      .put("name", "Unreleased Shawl Draft")
+      .put("slug", "unreleased-shawl-draft")
+      .put("description", "Draft item")
+      .put("short_description", "Draft")
+      .put("category_id", "festive")
+      .put("sku", "AC-102")
+      .put("images", JSONArray())
+      .put("price", 8000.0)
+      .put("stock", 5)
+      .put("is_active", false)
 
-    val bannerRes = adminRepo.saveBanner(
-      HomeBanner(
-        id = 0L,
-        remoteId = "banner-eid-1",
-        title = "Eid Luxe Arrivals",
-        subtitle = "Shop Festive Edit",
-        buttonText = "Explore",
-        targetCategory = "festive",
-        imageResName = "https://cdn.example.com/banner.jpg",
-        sortOrder = 1,
-        isActive = true
-      ),
-      adminUser
-    )
-    assertTrue(bannerRes.isSuccess)
+    remoteBanners["banner-eid-1"] = JSONObject()
+      .put("id", "banner-eid-1")
+      .put("title", "Eid Luxe Arrivals")
+      .put("subtitle", "Shop Festive Edit")
+      .put("button_text", "Explore")
+      .put("target_category", "festive")
+      .put("image_url", "https://cdn.example.com/banner.jpg")
+      .put("sort_order", 1)
+      .put("is_active", true)
 
-    val couponRes = adminRepo.saveCoupon(
-      Coupon(
-        code = "EID20",
-        discountType = DiscountType.PERCENTAGE,
-        discountValue = 20.0,
-        minOrderAmount = 2000.0,
-        maxDiscount = 1500.0,
-        expiryDate = "31 Dec 2026",
-        usageLimit = 100,
-        isActive = true
-      ),
-      adminUser
-    )
-    assertTrue(couponRes.isSuccess)
+    remoteCoupons["EID20"] = JSONObject()
+      .put("code", "EID20")
+      .put("discount_type", "PERCENTAGE")
+      .put("discount_value", 20.0)
+      .put("min_order_amount", 2000.0)
+      .put("max_discount", 1500.0)
+      .put("expiry_date", "31 Dec 2026")
+      .put("usage_limit", 100)
+      .put("is_active", true)
 
     val now = System.currentTimeMillis()
-    val flashSaleRes = adminRepo.saveFlashSale(
-      FlashSale(
-        remoteId = "flash-eid-1",
-        title = "Eid Midnight Flash",
-        startTimeMs = now - 60_000L,
-        endTimeMs = now + 3_600_000L,
-        isManuallyActive = true,
-        items = listOf(
-          FlashSaleItem(
-            productId = adminProd1Id,
-            productSupabaseId = "prod-royal-kurta",
-            productName = "Royal Cotton Kurta",
-            originalPrice = 5000.0,
-            discountPercent = 30,
-            salePrice = 3500.0
+    remoteFlashSales["flash-eid-1"] = JSONObject()
+      .put("id", "flash-eid-1")
+      .put("title", "Eid Midnight Flash")
+      .put("start_time_ms", now - 60_000L)
+      .put("end_time_ms", now + 3_600_000L)
+      .put("is_manually_active", true)
+      .put(
+        "items_json",
+        FlashSaleCalculator.itemsToJson(
+          listOf(
+            FlashSaleItem(
+              productId = 101L,
+              productSupabaseId = "prod-royal-kurta",
+              productName = "Royal Cotton Kurta",
+              originalPrice = 5000.0,
+              discountPercent = 30,
+              salePrice = 3500.0
+            )
           )
         )
-      ),
-      adminUser
-    )
-    assertTrue(flashSaleRes.isSuccess)
+      )
 
-    val settingsRes = adminRepo.updateSettings(
-      AppSettings(
-        whatsappNumber = "03413399629",
-        supportEmail = "info@arshadcollection.store",
-        currencySymbol = "PKR",
-        defaultDeliveryFee = 250.0,
-        freeDeliveryThreshold = 4500.0,
-        isFreeDeliveryEnabled = true,
-        freeDeliveryProgressMessage = "Spend {amount} more for FREE Delivery!",
-        freeDeliveryUnlockedMessage = "FREE Delivery Unlocked!"
-      ),
-      adminUser
-    )
-    assertTrue(settingsRes.isSuccess)
+    remoteSettings = JSONObject()
+      .put("id", 1)
+      .put("whatsapp_number", "03413399629")
+      .put("support_email", "info@arshadcollection.store")
+      .put("currency_symbol", "PKR")
+      .put("default_delivery_fee", 250.0)
+      .put("free_delivery_threshold", 4500.0)
+      .put("is_free_delivery_enabled", true)
+      .put("free_delivery_progress_message", "Spend {amount} more for FREE Delivery!")
+      .put("free_delivery_unlocked_message", "FREE Delivery Unlocked!")
 
-    // 2. Customer device syncs Products & Categories from Supabase + Banners, Flash Sales & Settings from Firebase Firestore
+    // 2. Customer device syncs Products, Categories, Banners, Flash Sales, Coupons & Settings from central Supabase
     val customerSync = customerRepo.syncAllFromSupabase(force = true)
     assertTrue("Customer sync should succeed: ${customerSync.exceptionOrNull()}", customerSync.isSuccess)
     assertEquals(2, customerSync.getOrThrow())
-
-    val deadline = System.currentTimeMillis() + 3000L
-    while (System.currentTimeMillis() < deadline &&
-      (customerRepo.activeBanners.first().isEmpty() ||
-        customerRepo.allFlashSales.first().isEmpty() ||
-        customerRepo.appSettings.first().freeDeliveryThreshold != 4500.0)
-    ) {
-      kotlinx.coroutines.delay(30L)
-    }
 
     // Active catalog exposes ONLY published products with live Flash Sale pricing resolved by supabaseId
     val customerActive = customerRepo.allActiveProducts.first()
@@ -616,9 +570,8 @@ class CentralizedSyncReconciliationTest {
     assertEquals("Royal Cotton Kurta", customerActive[0].name)
     assertEquals(3500.0, customerActive[0].currentPrice, 0.01)
 
-    // Admin view on any synced device still mirrors both published and draft records
-    val syncedAdminProducts = customerRepo.allProductsAdmin.first()
-    assertEquals(2, syncedAdminProducts.size)
+    val allPersistedProducts = customerDb.productDao().getAllProductsAdminSyncCompat()
+    assertEquals(2, allPersistedProducts.size)
 
     val syncedCategories = customerRepo.allCategories.first()
     assertEquals(1, syncedCategories.size)
@@ -641,7 +594,7 @@ class CentralizedSyncReconciliationTest {
 
   @Test
   fun websiteDirectEditsAndDeletesOnSupabase_reconcileAcrossDevicesWithoutLeftovers() = runBlocking {
-    // Seed initial remote state from "Website" (Products & Categories live on Supabase)
+    // Seed initial remote state in central Supabase
     remoteCategories["women"] = JSONObject()
       .put("id", "women")
       .put("name", "Women Luxury")
@@ -667,41 +620,39 @@ class CentralizedSyncReconciliationTest {
       .put("stock", 10)
       .put("is_active", true)
 
-    // Seed Android-only Banner, Coupon & Settings in Firebase Firestore
-    sharedFirebase.upsertBanner(
-      HomeBanner(
-        remoteId = "app-banner-1",
-        title = "Android App Summer Hero",
-        subtitle = "Fresh Arrivals",
-        buttonText = "Shop Now",
-        targetCategory = "women",
-        imageResName = "https://cdn.example.com/app-banner.jpg",
-        isActive = true
-      )
-    )
-    sharedFirebase.upsertCoupon(
-      Coupon(code = "APP10", discountType = DiscountType.PERCENTAGE, discountValue = 10.0, isActive = true)
-    )
-    sharedFirebase.upsertAppSettings(
-      AppSettings(defaultDeliveryFee = 300.0, freeDeliveryThreshold = 3000.0, isFreeDeliveryEnabled = false)
-    )
+    remoteBanners["app-banner-1"] = JSONObject()
+      .put("id", "app-banner-1")
+      .put("title", "Android App Summer Hero")
+      .put("subtitle", "Fresh Arrivals")
+      .put("button_text", "Shop Now")
+      .put("target_category", "women")
+      .put("image_url", "https://cdn.example.com/app-banner.jpg")
+      .put("is_active", true)
+
+    remoteCoupons["APP10"] = JSONObject()
+      .put("code", "APP10")
+      .put("discount_type", "PERCENTAGE")
+      .put("discount_value", 10.0)
+      .put("is_active", true)
+
+    remoteSettings = JSONObject()
+      .put("id", 1)
+      .put("default_delivery_fee", 300.0)
+      .put("free_delivery_threshold", 3000.0)
+      .put("is_free_delivery_enabled", false)
 
     // First sync onto Customer device
     assertTrue(customerRepo.syncAllFromSupabase(force = true).isSuccess)
     assertEquals(2, customerRepo.allActiveProducts.first().size)
-    val syncDeadline = System.currentTimeMillis() + 3000L
-    while (System.currentTimeMillis() < syncDeadline &&
-      (customerRepo.activeBanners.first().isEmpty() || customerRepo.appSettings.first().isFreeDeliveryEnabled)
-    ) {
-      kotlinx.coroutines.delay(30L)
-    }
     assertEquals(1, customerRepo.activeBanners.first().size)
 
-    // Website updates web-prod-1 price & deletes web-prod-2 on Supabase (without affecting Firebase collections)
+    // Remote updates web-prod-1 price, deletes web-prod-2, deletes banner & coupon
     remoteProducts["web-prod-1"]!!.put("price", 5400.0).put("name", "Embroidered Lawn 3PC (Updated)")
     remoteProducts.remove("web-prod-2")
+    remoteBanners.remove("app-banner-1")
+    remoteCoupons.remove("APP10")
 
-    // Re-sync reconciles Website catalog additions/updates/deletions cleanly while preserving Android-only Firestore state
+    // Re-sync reconciles all additions/updates/deletions cleanly
     assertTrue(customerRepo.syncAllFromSupabase(force = true).isSuccess)
 
     val reconciledProducts = customerRepo.allActiveProducts.first()
@@ -709,13 +660,6 @@ class CentralizedSyncReconciliationTest {
     assertEquals("Embroidered Lawn 3PC (Updated)", reconciledProducts[0].name)
     assertEquals(5400.0, reconciledProducts[0].price, 0.01)
 
-    // Deleting Banner & Coupon on Firebase reconciles immediately to Customer device
-    sharedFirebase.removeRemoteBannerDirectly("app-banner-1")
-    sharedFirebase.removeRemoteCouponDirectly("APP10")
-    val delDeadline = System.currentTimeMillis() + 3000L
-    while (System.currentTimeMillis() < delDeadline && customerRepo.activeBanners.first().isNotEmpty()) {
-      kotlinx.coroutines.delay(30L)
-    }
     assertEquals(0, customerRepo.activeBanners.first().size)
     assertFalse(customerRepo.validateCoupon("APP10", 5000.0).first)
 
@@ -767,51 +711,43 @@ class CentralizedSyncReconciliationTest {
   }
 
   @Test
-  fun flashSalesAreExclusiveToFirebaseFirestore_andTwoCustomerDevicesConvergeInRealtime() = runBlocking {
+  fun flashSalesSyncFromSupabase_andTwoCustomerDevicesConverge() = runBlocking {
     val now = System.currentTimeMillis()
-    val prodId = adminRepo.saveProduct(
-      Product(
-        id = 0L,
-        supabaseId = "prod-bridal-1",
-        name = "Bridal Gharara",
-        slug = "bridal-gharara",
-        description = "Luxury embroidered bridal gharara",
-        shortDescription = "Bridal Gharara",
-        categoryId = "women",
-        sku = "AC-BG-01",
-        price = 12000.0,
-        stock = 5,
-        isActive = true
-      ),
-      adminUser
-    ).getOrThrow()
+    remoteProducts["prod-bridal-1"] = JSONObject()
+      .put("id", "prod-bridal-1")
+      .put("name", "Bridal Gharara")
+      .put("slug", "bridal-gharara")
+      .put("description", "Luxury embroidered bridal gharara")
+      .put("short_description", "Bridal Gharara")
+      .put("category_id", "women")
+      .put("sku", "AC-BG-01")
+      .put("price", 12000.0)
+      .put("stock", 5)
+      .put("is_active", true)
 
-    // Even if Supabase flash_sales is missing, Android Flash Sales save directly to Firebase Firestore cleanly
-    simulateMissingFlashSalesTable = true
-    val savedFlash = adminRepo.saveFlashSale(
-      FlashSale(
-        remoteId = "fs-1",
-        title = "Weekend Flash",
-        startTimeMs = now - 60_000L,
-        endTimeMs = now + 3_600_000L,
-        isManuallyActive = true,
-        items = listOf(
-          FlashSaleItem(
-            productId = prodId,
-            productSupabaseId = "prod-bridal-1",
-            productName = "Bridal Gharara",
-            originalPrice = 12000.0,
-            discountPercent = 25,
-            salePrice = 9000.0
+    remoteFlashSales["fs-1"] = JSONObject()
+      .put("id", "fs-1")
+      .put("title", "Weekend Flash")
+      .put("start_time_ms", now - 60_000L)
+      .put("end_time_ms", now + 3_600_000L)
+      .put("is_manually_active", true)
+      .put(
+        "items_json",
+        FlashSaleCalculator.itemsToJson(
+          listOf(
+            FlashSaleItem(
+              productId = 1L,
+              productSupabaseId = "prod-bridal-1",
+              productName = "Bridal Gharara",
+              originalPrice = 12000.0,
+              discountPercent = 25,
+              salePrice = 9000.0
+            )
           )
         )
-      ),
-      adminUser
-    )
-    assertTrue("Flash Sale must persist via Firebase Firestore without touching Supabase: ${savedFlash.exceptionOrNull()}", savedFlash.isSuccess)
-    assertTrue("Supabase flash_sales table must remain untouched", remoteFlashSales.isEmpty())
+      )
 
-    // Two separate customer devices sync catalog from Supabase and observe Flash Sale from Firebase
+    // Two separate customer devices sync catalog & Flash Sale from Supabase
     val device2Db = Room.inMemoryDatabaseBuilder(context, ArshadDatabase::class.java)
       .allowMainThreadQueries()
       .build()
@@ -819,13 +755,6 @@ class CentralizedSyncReconciliationTest {
     try {
       assertTrue(customerRepo.syncAllFromSupabase(force = true).isSuccess)
       assertTrue(device2Repo.syncAllFromSupabase(force = true).isSuccess)
-
-      val deadline = System.currentTimeMillis() + 3000L
-      while (System.currentTimeMillis() < deadline &&
-        (customerRepo.allFlashSales.first().isEmpty() || device2Repo.allFlashSales.first().isEmpty())
-      ) {
-        kotlinx.coroutines.delay(30L)
-      }
 
       val dev1Products = customerRepo.allActiveProducts.first()
       val dev2Products = device2Repo.allActiveProducts.first()
@@ -841,63 +770,53 @@ class CentralizedSyncReconciliationTest {
   }
 
   @Test
-  fun bannersCouponsAndSettingsWriteOnlyToFirebase_withoutTouchingWebsiteSupabaseTables() = runBlocking {
-    val saveBannerRes = adminRepo.saveBanner(
-      HomeBanner(
-        remoteId = "banner-fb-only",
-        title = "Android App Exclusive Banner",
-        subtitle = "Up to 25% OFF",
-        buttonText = "Shop Collection",
-        targetCategory = "women",
-        imageResName = "https://cdn.arshadcollection.store/banners/eid.jpg",
-        sortOrder = 2,
-        isActive = true
-      ),
-      adminUser
-    )
-    assertTrue(saveBannerRes.isSuccess)
-    assertTrue("Website Supabase banners table must NOT be modified by Android admin", remoteBanners.isEmpty())
+  fun bannersCouponsAndSettingsSyncDirectlyFromSupabase() = runBlocking {
+    remoteBanners["banner-supa-1"] = JSONObject()
+      .put("id", "banner-supa-1")
+      .put("title", "Supabase App Hero Banner")
+      .put("subtitle", "Up to 25% OFF")
+      .put("button_text", "Shop Collection")
+      .put("target_category", "women")
+      .put("image_url", "https://cdn.arshadcollection.store/banners/eid.jpg")
+      .put("sort_order", 2)
+      .put("is_active", true)
 
-    val saveCouponRes = adminRepo.saveCoupon(
-      Coupon(code = "ANDROID500", discountType = DiscountType.FIXED, discountValue = 500.0, isActive = true),
-      adminUser
-    )
-    assertTrue(saveCouponRes.isSuccess)
-    assertTrue("Website Supabase coupons table must NOT be modified by Android admin", remoteCoupons.isEmpty())
+    remoteCoupons["ANDROID500"] = JSONObject()
+      .put("code", "ANDROID500")
+      .put("discount_type", "FIXED")
+      .put("discount_value", 500.0)
+      .put("is_active", true)
 
-    val saveSettingsRes = adminRepo.updateSettings(
-      AppSettings(defaultDeliveryFee = 220.0, freeDeliveryThreshold = 5000.0, isFreeDeliveryEnabled = true),
-      adminUser
-    )
-    assertTrue(saveSettingsRes.isSuccess)
-    assertTrue("Website Supabase store_settings table must NOT be modified by Android admin", remoteSettings == null)
+    remoteSettings = JSONObject()
+      .put("id", 1)
+      .put("default_delivery_fee", 220.0)
+      .put("free_delivery_threshold", 5000.0)
+      .put("is_free_delivery_enabled", true)
 
-    val deadline = System.currentTimeMillis() + 3000L
-    while (System.currentTimeMillis() < deadline && customerRepo.activeBanners.first().isEmpty()) {
-      kotlinx.coroutines.delay(30L)
-    }
+    assertTrue(customerRepo.syncAllFromSupabase(force = true).isSuccess)
     assertEquals(1, customerRepo.activeBanners.first().size)
-    assertEquals("Android App Exclusive Banner", customerRepo.activeBanners.first()[0].title)
+    assertEquals("Supabase App Hero Banner", customerRepo.activeBanners.first()[0].title)
+    val (valid, discount) = customerRepo.validateCoupon("ANDROID500", 2000.0)
+    assertTrue(valid)
+    assertEquals(500.0, discount, 0.01)
+    assertEquals(220.0, customerRepo.appSettings.first().defaultDeliveryFee, 0.01)
   }
 
   @Test
   fun automaticFlashSaleStatusTransitions_upcomingActiveExpiredAndPaused() = runBlocking {
-    val prodId = adminRepo.saveProduct(
-      Product(
-        id = 0L,
-        supabaseId = "prod-window-test",
-        name = "Chiffon Formal Dress",
-        slug = "chiffon-formal-dress",
-        description = "Luxury chiffon",
-        shortDescription = "Chiffon",
-        categoryId = "women",
-        sku = "AC-CF-01",
-        price = 8_000.0,
-        stock = 10,
-        isActive = true
-      ),
-      adminUser
-    ).getOrThrow()
+    remoteProducts["prod-window-test"] = JSONObject()
+      .put("id", "prod-window-test")
+      .put("name", "Chiffon Formal Dress")
+      .put("slug", "chiffon-formal-dress")
+      .put("description", "Luxury chiffon")
+      .put("short_description", "Chiffon")
+      .put("category_id", "women")
+      .put("sku", "AC-CF-01")
+      .put("price", 8_000.0)
+      .put("stock", 10)
+      .put("is_active", true)
+    assertTrue(customerRepo.syncAllFromSupabase(force = true).isSuccess)
+    val syncedProdId = customerRepo.allActiveProducts.first().first().id
 
     val base = System.currentTimeMillis() - 120_000L
     val sale = FlashSale(
@@ -908,7 +827,7 @@ class CentralizedSyncReconciliationTest {
       isManuallyActive = true,
       items = listOf(
         FlashSaleItem(
-          productId = prodId,
+          productId = syncedProdId,
           productSupabaseId = "prod-window-test",
           productName = "Chiffon Formal Dress",
           originalPrice = 8_000.0,
@@ -917,58 +836,38 @@ class CentralizedSyncReconciliationTest {
         )
       )
     )
-    assertTrue(adminRepo.saveFlashSale(sale, adminUser).isSuccess)
+    remoteFlashSales["flash-window-1"] = JSONObject()
+      .put("id", "flash-window-1")
+      .put("title", "Timed Status Sale")
+      .put("start_time_ms", base + 10_000L)
+      .put("end_time_ms", base + 50_000L)
+      .put("is_manually_active", true)
+      .put("items_json", FlashSaleCalculator.itemsToJson(sale.items))
+    customerRepo.syncFlashSalesFromSupabase()
 
     // 1. Before start -> UPCOMING, regular price applies
     assertEquals(FlashSaleStatus.UPCOMING, sale.statusAt(base))
-    adminRepo.refreshActiveFlashSaleWindow(base)
-    assertEquals(8_000.0, adminRepo.allActiveProducts.first().first().currentPrice, 0.01)
+    customerRepo.refreshActiveFlashSaleWindow(base)
+    assertEquals(8_000.0, customerRepo.allActiveProducts.first().first().currentPrice, 0.01)
 
     // 2. Inside window -> ACTIVE, Flash Sale price applies
     assertEquals(FlashSaleStatus.ACTIVE, sale.statusAt(base + 20_000L))
-    adminRepo.refreshActiveFlashSaleWindow(base + 20_000L)
-    assertEquals(6_000.0, adminRepo.allActiveProducts.first().first().currentPrice, 0.01)
+    customerRepo.refreshActiveFlashSaleWindow(base + 20_000L)
+    assertEquals(6_000.0, customerRepo.allActiveProducts.first().first().currentPrice, 0.01)
 
     // 3. Past endTimeMs -> EXPIRED, automatically reverts to regular price
     assertEquals(FlashSaleStatus.EXPIRED, sale.statusAt(base + 60_000L))
-    adminRepo.refreshActiveFlashSaleWindow(base + 60_000L)
-    assertEquals(8_000.0, adminRepo.allActiveProducts.first().first().currentPrice, 0.01)
-  }
-
-  @Test
-  fun publishableKeyOpenApi401_fallsBackToPostgrestColumnProbesAndDetectsMissingFlashSalesAndBannerColumns() = runBlocking {
-    // Reproduces live production sb_publishable_* HTTP 401 on /rest/v1/ OpenAPI spec
-    simulatePublishableOpenApi401 = true
-    simulateMissingFlashSalesTable = true
-    simulateLegacyBannersSchema = true
-    enableAutoMigrateEdgeFunction = false
-
-    val report = adminRepo.verifyLiveBackendSchema().getOrThrow()
-    assertTrue("REST tables should still verify as reachable when OpenAPI returns publishable 401", report.openApiReachable)
-    assertEquals("", report.openApiError)
-    assertTrue(report.migrationRequired)
-
-    val flashResult = report.tableResults.first { it.tableName == "flash_sales" }
-    assertFalse(flashResult.existsInSchemaCache)
-    assertEquals("PGRST205", flashResult.errorCode)
-
-    val bannerResult = report.tableResults.first { it.tableName == "banners" }
-    assertTrue(bannerResult.existsInSchemaCache)
-    assertTrue(
-      "Missing button_text column must be detected even under sb_publishable_* OpenAPI 401",
-      "button_text" in bannerResult.missingColumns
-    )
-    assertTrue(
-      "Missing sort_order column must be detected even under sb_publishable_* OpenAPI 401",
-      "sort_order" in bannerResult.missingColumns
-    )
+    customerRepo.refreshActiveFlashSaleWindow(base + 60_000L)
+    assertEquals(8_000.0, customerRepo.allActiveProducts.first().first().currentPrice, 0.01)
   }
 
   @Test
   fun crossPlatformSchemaAliases_salePriceSiteSettingsAndOrderPatchPgrst204() = runBlocking {
+    val client = customerRepo.supabaseClient!!
+
     // 1. Product upsert falls back from sale_price -> discount_price cleanly
     simulateLegacyProductsDiscountPriceOnly = true
-    val savedProductId = adminRepo.saveProduct(
+    val upsertedProd = client.upsertProduct(
       Product(
         id = 0L,
         supabaseId = "prod-alias-1",
@@ -982,10 +881,8 @@ class CentralizedSyncReconciliationTest {
         salePrice = 3_600.0,
         stock = 12,
         isActive = true
-      ),
-      adminUser
+      )
     ).getOrThrow()
-    assertTrue(savedProductId > 0L)
     assertEquals(3_600.0, remoteProducts["prod-alias-1"]!!.optDouble("discount_price"), 0.01)
 
     // 2. Settings fetch falls back cleanly to website site_settings when store_settings is missing
@@ -999,7 +896,7 @@ class CentralizedSyncReconciliationTest {
           .put("email", "support@arshadcollection.store")
           .put("tagline", "Crafted Elegance")
       )
-    val fetchedSettings = adminRepo.supabaseClient!!.fetchStoreSettings().getOrThrow()
+    val fetchedSettings = client.fetchStoreSettings().getOrThrow()
     assertNotNull(fetchedSettings)
     assertEquals("03001234567", fetchedSettings!!.whatsappNumber)
     assertEquals("Crafted Elegance", fetchedSettings.tagline)
@@ -1014,17 +911,17 @@ class CentralizedSyncReconciliationTest {
       shippingAddress = "House 12, Block B",
       city = "Karachi",
       area = "Clifton",
-      items = listOf(OrderItem(productId = savedProductId, productName = "Lawn 3PC Printed Suit", sku = "AC-LN-01", quantity = 1, unitPrice = 3_600.0)),
+      items = listOf(OrderItem(productId = upsertedProd.id, productName = "Lawn 3PC Printed Suit", sku = "AC-LN-01", quantity = 1, unitPrice = 3_600.0)),
       subtotal = 3_600.0,
       deliveryFee = 200.0,
       total = 3_800.0,
       orderStatus = OrderStatus.PENDING
     )
-    val saveOrderRes = adminRepo.supabaseClient!!.saveOrder(testOrder)
+    val saveOrderRes = client.saveOrder(testOrder)
     assertTrue("saveOrder should self-heal incremental PGRST204: ${saveOrderRes.exceptionOrNull()?.message}", saveOrderRes.isSuccess)
     assertNotNull(remoteOrders["AC-261118-TEST01"])
 
-    val patchOrderRes = adminRepo.supabaseClient!!.updateOrder(
+    val patchOrderRes = client.updateOrder(
       testOrder.copy(orderStatus = OrderStatus.SHIPPED, courier = "TCS", trackingNumber = "TCS-998811")
     )
     assertTrue("updateOrder should self-heal incremental PGRST204 via PATCH: ${patchOrderRes.exceptionOrNull()?.message}", patchOrderRes.isSuccess)
@@ -1037,11 +934,9 @@ class CentralizedSyncReconciliationTest {
     // Regression test: when /rest/v1/ returns 401 (sb_publishable_*), probeSchemaViaPostgrestBlocking
     // must NOT cache a partial column list that strips valid website-synced columns on save.
     simulatePublishableOpenApi401 = true
+    val client = customerRepo.supabaseClient!!
 
-    val schemaReport = adminRepo.verifyLiveBackendSchema().getOrThrow()
-    assertTrue(schemaReport.openApiReachable)
-
-    val catRes = adminRepo.saveCategory(
+    val catRes = client.upsertCategory(
       Category(
         id = "luxury-lawn",
         name = "Luxury Lawn",
@@ -1050,8 +945,7 @@ class CentralizedSyncReconciliationTest {
         subcategories = listOf("3PC Unstitched", "2PC Pret"),
         sortOrder = 4,
         isActive = true
-      ),
-      adminUser
+      )
     )
     assertTrue(catRes.isSuccess)
     val storedCat = remoteCategories["luxury-lawn"]
@@ -1061,7 +955,7 @@ class CentralizedSyncReconciliationTest {
       storedCat!!.has("subcategories")
     )
 
-    val prodRes = adminRepo.saveProduct(
+    val prodRes = client.upsertProduct(
       Product(
         id = 0L,
         supabaseId = "prod-publishable-full",
@@ -1078,8 +972,7 @@ class CentralizedSyncReconciliationTest {
         stock = 9,
         isFeatured = true,
         isActive = true
-      ),
-      adminUser
+      )
     )
     assertTrue(prodRes.isSuccess)
     val storedProd = remoteProducts["prod-publishable-full"]
@@ -1100,9 +993,9 @@ class CentralizedSyncReconciliationTest {
     assertNotNull("Workspace root containing supabase/migrations should be discoverable", repoRoot)
 
     val scripts = listOf(
-      "SupabaseMigrationSql.CENTRAL_SYNC_SQL" to SupabaseMigrationSql.CENTRAL_SYNC_SQL,
       "20261116_central_catalog_sync.sql" to java.io.File(repoRoot, "supabase/migrations/20261116_central_catalog_sync.sql").readText(),
       "20261118_repair_flash_sales_banners_and_functions.sql" to java.io.File(repoRoot, "supabase/migrations/20261118_repair_flash_sales_banners_and_functions.sql").readText(),
+      "20261203_complete_supabase_backend_and_two_way_sync.sql" to java.io.File(repoRoot, "supabase/migrations/20261203_complete_supabase_backend_and_two_way_sync.sql").readText(),
       "auto-migrate-sync/index.ts" to java.io.File(repoRoot, "supabase/functions/auto-migrate-sync/index.ts").readText()
     )
 
@@ -1185,11 +1078,20 @@ class CentralizedSyncReconciliationTest {
     assertTrue(bridgeTs.contains("FIREBASE_SERVICE_ACCOUNT_JSON"))
     assertTrue(bridgeTs.contains("isAdmin"))
 
+    val twoWaySyncTs = java.io.File(repoRoot, "supabase/functions/website-app-sync/index.ts").readText()
+    assertTrue(twoWaySyncTs.contains("WEBSITE_SYNC_SECRET"))
+    assertTrue(twoWaySyncTs.contains("X-Sync-Signature"))
+    assertTrue(twoWaySyncTs.contains("inbound_website_changes"))
+    assertTrue(twoWaySyncTs.contains("pull_app_outbox"))
+    assertTrue(twoWaySyncTs.contains("computeHmacHex"))
+    assertTrue(twoWaySyncTs.contains("constantTimeEqual"))
+
     val workflowYml = java.io.File(repoRoot, ".github/workflows/supabase-deploy.yml").readText()
-    assertTrue(workflowYml.contains("mqpssfovovuhfkqhytpg"))
+    assertTrue(workflowYml.contains("zfufthkakvhbfgpggrhq"))
     assertTrue(workflowYml.contains("supabase db push"))
     assertTrue(workflowYml.contains("auto-migrate-sync"))
     assertTrue(workflowYml.contains("send-push-notification"))
+    assertTrue(workflowYml.contains("website-app-sync"))
     assertTrue(workflowYml.contains("x-deploy-secret"))
   }
 }

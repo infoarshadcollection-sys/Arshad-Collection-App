@@ -678,7 +678,7 @@ CREATE POLICY "Read own or admin order_items" ON public.order_items
     public.is_arshad_admin()
     OR EXISTS (
       SELECT 1 FROM public.orders o
-      WHERE (o.id::TEXT = order_id::TEXT OR (o.order_number <> '' AND o.order_number = order_number)) AND (
+      WHERE (o.id::TEXT = order_items.order_id::TEXT OR (o.order_number <> '' AND o.order_number = order_items.order_number)) AND (
         auth.uid() IS NOT NULL AND (
           o.user_id = auth.uid()::TEXT
           OR LOWER(o.customer_email) = LOWER(COALESCE(auth.jwt() ->> 'email', ''))

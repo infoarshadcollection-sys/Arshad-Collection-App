@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -18,13 +19,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -36,6 +36,57 @@ import com.example.data.model.OrderStatus
 import com.example.data.model.Product
 import com.example.ui.theme.*
 import com.example.util.CurrencyFormatter
+
+/**
+ * Maps store category identifiers/names to website-matched Material Icons.
+ * Defaults to the 4-square GridView icon used across arshadcollection.store.
+ */
+fun categoryIconFor(categoryId: String, categoryName: String): ImageVector {
+  val key = "$categoryId $categoryName".lowercase()
+  return when {
+    key.contains("men") || key.contains("gent") || key.contains("kurta") ||
+      key.contains("sherwani") || key.contains("waistcoat") ||
+      key.contains("women") || key.contains("ladies") || key.contains("abaya") ||
+      key.contains("lawn") || key.contains("shalwar") || key.contains("kameez") ||
+      key.contains("fashion") || key.contains("apparel") || key.contains("cloth") ||
+      key.contains("stitch") || key.contains("pret") || key.contains("bridal") -> Icons.Outlined.Checkroom
+
+    key.contains("kid") || key.contains("child") || key.contains("baby") ||
+      key.contains("boy") || key.contains("girl") -> Icons.Outlined.ChildCare
+
+    key.contains("foot") || key.contains("shoe") || key.contains("chappal") ||
+      key.contains("sandal") || key.contains("khussa") || key.contains("heel") ||
+      key.contains("sneaker") -> Icons.Outlined.DirectionsRun
+
+    key.contains("watch") || key.contains("time") -> Icons.Outlined.Watch
+
+    key.contains("jewel") || key.contains("ring") || key.contains("bangle") ||
+      key.contains("necklace") || key.contains("accessor") -> Icons.Outlined.Diamond
+
+    key.contains("bag") || key.contains("purse") || key.contains("wallet") ||
+      key.contains("clutch") || key.contains("luggage") -> Icons.Outlined.ShoppingBag
+
+    key.contains("beauty") || key.contains("cosmetic") || key.contains("skin") ||
+      key.contains("makeup") || key.contains("perfume") || key.contains("fragrance") ||
+      key.contains("attar") -> Icons.Outlined.Spa
+
+    key.contains("bed") || key.contains("sheet") || key.contains("curtain") ||
+      key.contains("textile") || key.contains("linen") || key.contains("towel") ||
+      key.contains("home") -> Icons.Outlined.Bed
+
+    key.contains("crockery") || key.contains("kitchen") || key.contains("dining") ||
+      key.contains("pottery") || key.contains("tea") || key.contains("handicraft") ||
+      key.contains("cultural") || key.contains("heritage") || key.contains("decor") -> Icons.Outlined.LocalCafe
+
+    key.contains("electron") || key.contains("tech") || key.contains("gadget") ||
+      key.contains("mobile") || key.contains("phone") || key.contains("smart") -> Icons.Outlined.Devices
+
+    key.contains("gift") || key.contains("deal") || key.contains("sale") ||
+      key.contains("flash") || key.contains("bundle") -> Icons.Outlined.LocalOffer
+
+    else -> Icons.Filled.GridView
+  }
+}
 
 @Composable
 fun ArshadBrandLogo(
@@ -74,121 +125,126 @@ fun ArshadTopBar(
   onNotificationClick: () -> Unit = {}
 ) {
   Surface(
-    color = MaterialTheme.colorScheme.background,
-    tonalElevation = 4.dp,
-    shadowElevation = 2.dp,
+    color = PureWhite,
+    tonalElevation = 0.dp,
+    shadowElevation = 1.dp,
     modifier = Modifier.fillMaxWidth()
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .statusBarsPadding()
-        .padding(horizontal = 16.dp, vertical = 10.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
       Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .statusBarsPadding()
+          .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
       ) {
-        if (showBackButton) {
-          IconButton(
-            onClick = onBackClick,
-            modifier = Modifier.size(38.dp)
-          ) {
-            Icon(
-              imageVector = Icons.Default.ArrowBack,
-              contentDescription = "Back",
-              tint = GoldPrimary
-            )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.weight(1f)
+        ) {
+          if (showBackButton) {
+            IconButton(
+              onClick = onBackClick,
+              modifier = Modifier.size(40.dp)
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                tint = PureBlack
+              )
+            }
           }
-        }
-        ArshadBrandLogo(size = 38)
+          ArshadBrandLogo(size = 38)
 
-        Column {
-          Text(
-            text = title ?: "ARSHAD COLLECTION™",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = GoldPrimary,
-            letterSpacing = 0.5.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-          )
-          if (title == null) {
+          Column {
             Text(
-              text = "STYLE • QUALITY • TRUST",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              letterSpacing = 1.sp
+              text = title ?: "ARSHAD COLLECTION™",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+              color = PureBlack,
+              letterSpacing = 0.5.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
+            if (title == null) {
+              Text(
+                text = "STYLE • QUALITY • TRUST",
+                style = MaterialTheme.typography.labelSmall,
+                color = GoldPrimary,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.sp
+              )
+            }
+          }
+        }
+
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+          IconButton(
+            onClick = onSearchClick,
+            modifier = Modifier.size(40.dp)
+          ) {
+            Icon(
+              imageVector = Icons.Default.Search,
+              contentDescription = "Search",
+              tint = PureBlack
+            )
+          }
+
+          IconButton(
+            onClick = onWishlistClick,
+            modifier = Modifier.size(40.dp)
+          ) {
+            BadgedBox(
+              badge = {
+                if (wishlistCount > 0) {
+                  Badge(
+                    containerColor = GoldPrimary,
+                    contentColor = PureBlack
+                  ) {
+                    Text(text = wishlistCount.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                  }
+                }
+              }
+            ) {
+              Icon(
+                imageVector = if (wishlistCount > 0) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                contentDescription = "Wishlist",
+                tint = if (wishlistCount > 0) RedDiscount else PureBlack
+              )
+            }
+          }
+
+          IconButton(
+            onClick = onCartClick,
+            modifier = Modifier.size(40.dp)
+          ) {
+            BadgedBox(
+              badge = {
+                if (cartCount > 0) {
+                  Badge(
+                    containerColor = GoldPrimary,
+                    contentColor = PureBlack
+                  ) {
+                    Text(text = cartCount.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                  }
+                }
+              }
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.ShoppingBag,
+                contentDescription = "Cart",
+                tint = PureBlack
+              )
+            }
           }
         }
       }
-
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-      ) {
-        IconButton(
-          onClick = onSearchClick,
-          modifier = Modifier.size(40.dp)
-        ) {
-          Icon(
-            imageVector = Icons.Default.Search,
-            contentDescription = "Search",
-            tint = MaterialTheme.colorScheme.onSurface
-          )
-        }
-
-        IconButton(
-          onClick = onWishlistClick,
-          modifier = Modifier.size(40.dp)
-        ) {
-          BadgedBox(
-            badge = {
-              if (wishlistCount > 0) {
-                Badge(
-                  containerColor = GoldPrimary,
-                  contentColor = BlackMain
-                ) {
-                  Text(text = wishlistCount.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-              }
-            }
-          ) {
-            Icon(
-              imageVector = if (wishlistCount > 0) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-              contentDescription = "Wishlist",
-              tint = if (wishlistCount > 0) RedDiscount else MaterialTheme.colorScheme.onSurface
-            )
-          }
-        }
-
-        IconButton(
-          onClick = onCartClick,
-          modifier = Modifier.size(40.dp)
-        ) {
-          BadgedBox(
-            badge = {
-              if (cartCount > 0) {
-                Badge(
-                  containerColor = GoldPrimary,
-                  contentColor = BlackMain
-                ) {
-                  Text(text = cartCount.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-              }
-            }
-          ) {
-            Icon(
-              imageVector = Icons.Outlined.ShoppingBag,
-              contentDescription = "Cart",
-              tint = MaterialTheme.colorScheme.onSurface
-            )
-          }
-        }
-      }
+      HorizontalDivider(color = LightDivider, thickness = 1.dp)
     }
   }
 }
@@ -202,23 +258,15 @@ fun ProductCard(
   onAddToCart: () -> Unit,
   modifier: Modifier = Modifier
 ) {
-  val context = LocalContext.current
-  val imageResId = remember(product.images) {
-    val firstImg = product.images.firstOrNull() ?: ""
-    if (firstImg.isNotBlank()) {
-      context.resources.getIdentifier(firstImg, "drawable", context.packageName)
-    } else 0
-  }
-
   Card(
     modifier = modifier
       .clip(RoundedCornerShape(14.dp))
       .clickable { onProductClick() }
-      .border(1.dp, BlackCardBorder, RoundedCornerShape(14.dp)),
+      .border(1.dp, LightCardBorder, RoundedCornerShape(14.dp)),
     colors = CardDefaults.cardColors(
-      containerColor = MaterialTheme.colorScheme.surfaceVariant
+      containerColor = PureWhite
     ),
-    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
   ) {
     Column(
       modifier = Modifier.fillMaxWidth()
@@ -228,7 +276,7 @@ fun ProductCard(
         modifier = Modifier
           .fillMaxWidth()
           .height(170.dp)
-          .background(BlackSurface)
+          .background(LightSurfaceVariant)
       ) {
         ProductImageView(
           imageSource = product.images.firstOrNull() ?: "",
@@ -257,8 +305,9 @@ fun ProductCard(
         // Stock status badge
         if (!product.isInStock) {
           Surface(
-            color = Color.Black.copy(alpha = 0.8f),
+            color = PureWhite.copy(alpha = 0.94f),
             shape = RoundedCornerShape(4.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, RedDiscount.copy(alpha = 0.4f)),
             modifier = Modifier
               .align(Alignment.BottomStart)
               .padding(8.dp)
@@ -273,7 +322,7 @@ fun ProductCard(
           }
         } else if (product.isLowStock) {
           Surface(
-            color = OrangeWarning.copy(alpha = 0.9f),
+            color = OrangeWarning.copy(alpha = 0.95f),
             shape = RoundedCornerShape(4.dp),
             modifier = Modifier
               .align(Alignment.BottomStart)
@@ -296,12 +345,13 @@ fun ProductCard(
             .align(Alignment.TopEnd)
             .padding(6.dp)
             .size(34.dp)
-            .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+            .background(PureWhite.copy(alpha = 0.92f), CircleShape)
+            .border(1.dp, LightCardBorder, CircleShape)
         ) {
           Icon(
             imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
             contentDescription = "Wishlist",
-            tint = if (isWishlisted) RedDiscount else Color.White,
+            tint = if (isWishlisted) RedDiscount else PureBlack,
             modifier = Modifier.size(18.dp)
           )
         }
@@ -317,7 +367,8 @@ fun ProductCard(
         Text(
           text = product.brand,
           style = MaterialTheme.typography.labelSmall,
-          color = GoldPrimary,
+          color = GoldDark,
+          fontWeight = FontWeight.SemiBold,
           maxLines = 1
         )
 
@@ -325,34 +376,38 @@ fun ProductCard(
           text = product.name,
           style = MaterialTheme.typography.bodyMedium,
           fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onSurface,
+          color = PureBlack,
           maxLines = 2,
           overflow = TextOverflow.Ellipsis,
           minLines = 2
         )
 
-        // Rating
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-          Icon(
-            imageVector = Icons.Default.Star,
-            contentDescription = null,
-            tint = GoldWarm,
-            modifier = Modifier.size(14.dp)
-          )
-          Text(
-            text = "${product.rating}",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-          )
-          Text(
-            text = "(${product.reviewCount})",
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-          )
+        // Rating (shown only when genuine reviews exist)
+        if (product.reviewCount > 0 && product.rating > 0f) {
+          val formattedRating = String.format(java.util.Locale.US, "%.1f", product.rating)
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.testTag("product_card_rating_${product.id}")
+          ) {
+            Icon(
+              imageVector = Icons.Default.Star,
+              contentDescription = null,
+              tint = GoldPrimary,
+              modifier = Modifier.size(14.dp)
+            )
+            Text(
+              text = formattedRating,
+              fontSize = 12.sp,
+              fontWeight = FontWeight.Bold,
+              color = PureBlack
+            )
+            Text(
+              text = "(${product.reviewCount})",
+              fontSize = 11.sp,
+              color = TextSecondaryLight
+            )
+          }
         }
 
         Spacer(modifier = Modifier.height(2.dp))
@@ -367,7 +422,7 @@ fun ProductCard(
             text = CurrencyFormatter.format(product.currentPrice),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = GoldPrimary
+            color = PureBlack
           )
 
           if (product.salePrice != null && product.salePrice < product.price) {
@@ -375,7 +430,7 @@ fun ProductCard(
               text = CurrencyFormatter.format(product.price),
               style = MaterialTheme.typography.bodySmall,
               textDecoration = TextDecoration.LineThrough,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
+              color = TextMutedLight
             )
           }
         }
@@ -388,13 +443,13 @@ fun ProductCard(
           enabled = product.isInStock,
           modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp),
+            .height(36.dp),
           shape = RoundedCornerShape(8.dp),
           colors = ButtonDefaults.buttonColors(
             containerColor = GoldPrimary,
-            contentColor = BlackMain,
-            disabledContainerColor = BlackCardBorder,
-            disabledContentColor = TextMutedDark
+            contentColor = PureBlack,
+            disabledContainerColor = LightSurfaceVariant,
+            disabledContentColor = TextMutedLight
           ),
           contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
         ) {
@@ -421,6 +476,9 @@ fun CategoryChip(
   isSelected: Boolean = false,
   onClick: () -> Unit
 ) {
+  val catIcon = remember(category.id, category.name) {
+    categoryIconFor(category.id, category.name)
+  }
   Column(
     horizontalAlignment = Alignment.CenterHorizontally,
     modifier = Modifier
@@ -428,23 +486,47 @@ fun CategoryChip(
       .clickable { onClick() }
   ) {
     Box(
-      modifier = Modifier
-        .size(64.dp)
-        .clip(CircleShape)
-        .background(if (isSelected) GoldPrimary else BlackSurfaceVariant)
-        .border(
-          width = if (isSelected) 2.dp else 1.dp,
-          color = if (isSelected) GoldPrimary else BlackCardBorder,
-          shape = CircleShape
-        ),
+      modifier = Modifier.size(66.dp),
       contentAlignment = Alignment.Center
     ) {
-      ProductImageView(
-        imageSource = category.imageResName,
-        contentDescription = category.name,
-        modifier = Modifier.fillMaxSize(),
-        contentScale = ContentScale.Crop
-      )
+      Box(
+        modifier = Modifier
+          .size(64.dp)
+          .clip(CircleShape)
+          .background(if (isSelected) LightGoldTint else LightSurfaceVariant)
+          .border(
+            width = if (isSelected) 2.dp else 1.dp,
+            color = if (isSelected) GoldPrimary else LightCardBorder,
+            shape = CircleShape
+          ),
+        contentAlignment = Alignment.Center
+      ) {
+        ProductImageView(
+          imageSource = category.imageResName,
+          contentDescription = category.name,
+          modifier = Modifier.fillMaxSize(),
+          contentScale = ContentScale.Crop,
+          fallbackIcon = catIcon
+        )
+      }
+
+      // Website-matched category icon badge
+      Box(
+        modifier = Modifier
+          .align(Alignment.BottomEnd)
+          .size(22.dp)
+          .clip(CircleShape)
+          .background(if (isSelected) GoldPrimary else PureWhite)
+          .border(1.dp, GoldPrimary, CircleShape),
+        contentAlignment = Alignment.Center
+      ) {
+        Icon(
+          imageVector = catIcon,
+          contentDescription = null,
+          tint = if (isSelected) PureBlack else GoldDark,
+          modifier = Modifier.size(12.dp)
+        )
+      }
     }
 
     Spacer(modifier = Modifier.height(6.dp))
@@ -452,7 +534,7 @@ fun CategoryChip(
     Text(
       text = category.name,
       style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 13.sp),
-      color = if (isSelected) GoldPrimary else Color.White,
+      color = if (isSelected) GoldDark else PureBlack,
       fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
       textAlign = TextAlign.Center,
       maxLines = 2,
@@ -471,12 +553,16 @@ fun CategoryCard(
   onClick: () -> Unit,
   modifier: Modifier = Modifier
 ) {
+  val catIcon = remember(category.id, category.name) {
+    categoryIconFor(category.id, category.name)
+  }
   Card(
     modifier = modifier
       .clip(RoundedCornerShape(14.dp))
       .clickable { onClick() }
-      .border(1.dp, BlackCardBorder, RoundedCornerShape(14.dp)),
-    colors = CardDefaults.cardColors(containerColor = BlackSurfaceVariant)
+      .border(1.dp, LightCardBorder, RoundedCornerShape(14.dp)),
+    colors = CardDefaults.cardColors(containerColor = PureWhite),
+    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
   ) {
     Column(
       modifier = Modifier
@@ -486,26 +572,49 @@ fun CategoryCard(
       verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
       Box(
-        modifier = Modifier
-          .size(68.dp)
-          .clip(CircleShape)
-          .background(BlackSurface)
-          .border(1.5.dp, GoldPrimary, CircleShape),
+        modifier = Modifier.size(72.dp),
         contentAlignment = Alignment.Center
       ) {
-        ProductImageView(
-          imageSource = category.imageResName,
-          contentDescription = category.name,
-          modifier = Modifier.fillMaxSize(),
-          contentScale = ContentScale.Crop
-        )
+        Box(
+          modifier = Modifier
+            .size(68.dp)
+            .clip(CircleShape)
+            .background(LightSurfaceVariant)
+            .border(1.5.dp, GoldPrimary, CircleShape),
+          contentAlignment = Alignment.Center
+        ) {
+          ProductImageView(
+            imageSource = category.imageResName,
+            contentDescription = category.name,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+            fallbackIcon = catIcon
+          )
+        }
+
+        Box(
+          modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(GoldPrimary)
+            .border(1.5.dp, PureWhite, CircleShape),
+          contentAlignment = Alignment.Center
+        ) {
+          Icon(
+            imageVector = catIcon,
+            contentDescription = null,
+            tint = PureBlack,
+            modifier = Modifier.size(13.dp)
+          )
+        }
       }
 
       Text(
         text = category.name,
         style = MaterialTheme.typography.titleSmall,
         fontWeight = FontWeight.Bold,
-        color = Color.White,
+        color = PureBlack,
         textAlign = TextAlign.Center,
         maxLines = 1,
         softWrap = false,
@@ -513,12 +622,13 @@ fun CategoryCard(
       )
 
       Surface(
-        color = GoldPrimary.copy(alpha = 0.15f),
-        shape = RoundedCornerShape(12.dp)
+        color = LightGoldTint,
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.35f))
       ) {
         Text(
           text = "${category.productCount} Items",
-          color = GoldPrimary,
+          color = GoldDark,
           fontSize = 11.sp,
           fontWeight = FontWeight.SemiBold,
           modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -564,10 +674,10 @@ fun OrderStatusTimeline(
             .clip(CircleShape)
             .background(
               when {
-                isCancelled -> RedDiscount.copy(alpha = 0.2f)
+                isCancelled -> RedDiscount.copy(alpha = 0.14f)
                 isCurrent -> GoldPrimary
                 isCompleted -> GreenStock
-                else -> BlackSurfaceVariant
+                else -> LightSurfaceVariant
               }
             )
             .border(
@@ -576,7 +686,7 @@ fun OrderStatusTimeline(
                 isCancelled -> RedDiscount
                 isCurrent -> GoldPrimary
                 isCompleted -> GreenStock
-                else -> BlackCardBorder
+                else -> LightCardBorder
               },
               shape = CircleShape
             ),
@@ -594,7 +704,7 @@ fun OrderStatusTimeline(
               text = "${index + 1}",
               fontSize = 11.sp,
               fontWeight = FontWeight.Bold,
-              color = if (isCurrent) BlackMain else TextSecondaryDark
+              color = if (isCurrent) PureBlack else TextSecondaryLight
             )
           }
         }
@@ -607,21 +717,22 @@ fun OrderStatusTimeline(
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
             color = when {
-              isCurrent -> GoldPrimary
-              isCompleted -> MaterialTheme.colorScheme.onSurface
-              else -> TextMutedDark
+              isCurrent -> GoldDark
+              isCompleted -> PureBlack
+              else -> TextMutedLight
             }
           )
         }
 
         if (isCurrent) {
           Surface(
-            color = GoldPrimary.copy(alpha = 0.15f),
-            shape = RoundedCornerShape(6.dp)
+            color = LightGoldTint,
+            shape = RoundedCornerShape(6.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f))
           ) {
             Text(
               text = "Current State",
-              color = GoldPrimary,
+              color = GoldDark,
               fontSize = 10.sp,
               fontWeight = FontWeight.Bold,
               modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -645,6 +756,7 @@ fun EmptyStateView(
   Box(
     modifier = modifier
       .fillMaxSize()
+      .background(PureWhite)
       .padding(32.dp),
     contentAlignment = Alignment.Center
   ) {
@@ -656,8 +768,8 @@ fun EmptyStateView(
         modifier = Modifier
           .size(88.dp)
           .clip(CircleShape)
-          .background(BlackSurfaceVariant)
-          .border(1.dp, GoldPrimary.copy(alpha = 0.3f), CircleShape),
+          .background(LightGoldTint)
+          .border(1.dp, GoldPrimary.copy(alpha = 0.45f), CircleShape),
         contentAlignment = Alignment.Center
       ) {
         Icon(
@@ -674,7 +786,7 @@ fun EmptyStateView(
         text = title,
         style = MaterialTheme.typography.titleLarge,
         fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.onSurface,
+        color = PureBlack,
         textAlign = TextAlign.Center
       )
 
@@ -683,7 +795,7 @@ fun EmptyStateView(
       Text(
         text = subtitle,
         style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = TextSecondaryLight,
         textAlign = TextAlign.Center
       )
 
@@ -693,7 +805,7 @@ fun EmptyStateView(
           onClick = onActionClick,
           colors = ButtonDefaults.buttonColors(
             containerColor = GoldPrimary,
-            contentColor = BlackMain
+            contentColor = PureBlack
           ),
           shape = RoundedCornerShape(10.dp),
           contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)

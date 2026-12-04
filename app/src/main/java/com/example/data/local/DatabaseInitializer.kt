@@ -1,10 +1,10 @@
 package com.example.data.local
 
 /**
- * DatabaseInitializer sets up essential system records (Master Admin account, default settings if absent,
+ * DatabaseInitializer sets up essential system records (default store settings if absent,
  * and Pakistani courier partners) without seeding hardcoded demo/fake catalog products, categories,
- * banners, coupons, orders, or flash sales so that Supabase remains the single source of truth across
- * Website, Admin Panel, and all Customer Apps.
+ * banners, coupons, orders, flash sales, or admin accounts so that Supabase remains the single source
+ * of truth across Website, Web Admin Panel, and all Customer Android Apps.
  */
 object DatabaseInitializer {
 
@@ -35,32 +35,7 @@ object DatabaseInitializer {
       }
     } catch (_: Exception) {}
 
-    // 2. Seed Official Admin Account (Securely hashed with unique cryptographic salt)
-    try {
-      val adminSalt = "ac_admin_sec_salt_987654"
-      val adminPasswordHash = com.example.util.SecurityHelper.hashPassword("Arshad@548", adminSalt)
-      val officialAdminEmail = "info@arshadcollection.store"
-
-      val existingAdmin = database.userDao().getUserByUsername("arshad_admin")
-        ?: database.userDao().getUserByEmail(officialAdminEmail)
-      if (existingAdmin == null) {
-        database.userDao().insertUser(
-          UserEntity(
-            uid = "ac_admin_master_official",
-            email = officialAdminEmail,
-            username = "arshad_admin",
-            passwordHash = adminPasswordHash,
-            salt = adminSalt,
-            role = "admin",
-            createdAt = System.currentTimeMillis()
-          )
-        )
-      } else if (existingAdmin.email != officialAdminEmail) {
-        database.userDao().updateUser(existingAdmin.copy(email = officialAdminEmail))
-      }
-    } catch (_: Exception) {}
-
-    // 3. Seed Premier Pakistani Courier Partners (lookup table for tracking URL templates)
+    // 2. Seed Premier Pakistani Courier Partners (lookup table for tracking URL templates)
     if (database.courierDao().getCourierCount() == 0) {
       val couriers = listOf(
         CourierEntity(

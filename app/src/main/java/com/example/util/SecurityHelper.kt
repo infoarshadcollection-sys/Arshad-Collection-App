@@ -18,6 +18,11 @@ object SecurityHelper {
     return trimmed.isNotEmpty() && USERNAME_REGEX.matches(trimmed)
   }
 
+  fun isValidFullName(fullName: String): Boolean {
+    val trimmed = fullName.trim()
+    return trimmed.length in 2..60 && trimmed.any { it.isLetter() }
+  }
+
   fun isValidPassword(password: String): Boolean {
     return password.length >= 8
   }

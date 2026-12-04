@@ -92,11 +92,17 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.SpinStatus
 import com.example.data.model.SpinWheelGeometry
 import com.example.data.model.SpinWheelResult
-import com.example.ui.theme.BlackMain
-import com.example.ui.theme.BlackSurfaceVariant
-import com.example.ui.theme.GreenStock
+import com.example.ui.theme.GoldDark
+import com.example.ui.theme.GoldPrimary
+import com.example.ui.theme.GoldWarm
+import com.example.ui.theme.LightCardBorder
+import com.example.ui.theme.LightGoldTint
+import com.example.ui.theme.LightSurfaceVariant
+import com.example.ui.theme.PureBlack
+import com.example.ui.theme.PureWhite
 import com.example.ui.theme.RedDiscount
-import com.example.ui.theme.TextSecondaryDark
+import com.example.ui.theme.TextMutedLight
+import com.example.ui.theme.TextSecondaryLight
 import com.example.ui.viewmodel.ShopViewModel
 import com.example.util.SpinAdMobInterstitialManager
 import com.example.util.SpinSoundEffects
@@ -105,13 +111,13 @@ import kotlinx.coroutines.launch
 import kotlin.math.cos
 import kotlin.math.sin
 
-private val SpinGold = Color(0xFFD4AF37)
-private val SpinGoldHighlight = Color(0xFFF3D578)
-private val SpinGoldDark = Color(0xFF9E7B1C)
-private val SpinBgDark = Color(0xFF0A0A0A)
-private val SpinCardDark = Color(0xFF141418)
-private val SpinWedgeEven = Color(0xFF111115)
-private val SpinWedgeOdd = Color(0xFF1B1B22)
+private val SpinGold = GoldPrimary
+private val SpinGoldHighlight = GoldWarm
+private val SpinGoldDark = GoldDark
+private val SpinBgSurface = PureWhite
+private val SpinCardLight = LightSurfaceVariant
+private val SpinWedgeEven = PureWhite
+private val SpinWedgeOdd = LightGoldTint
 
 @Composable
 fun FloatingSpinAndWinButton(
@@ -156,7 +162,7 @@ fun FloatingSpinAndWinButton(
       Icon(
         imageVector = Icons.Default.CardGiftcard,
         contentDescription = "Spin & Win",
-        tint = SpinBgDark,
+        tint = PureBlack,
         modifier = Modifier.size(26.dp)
       )
     }
@@ -291,7 +297,7 @@ internal fun SpinAndWinPopupContent(
   ) {
     Surface(
       shape = RoundedCornerShape(22.dp),
-      color = SpinBgDark,
+      color = SpinBgSurface,
       border = BorderStroke(1.5.dp, SpinGold),
       shadowElevation = 16.dp,
       modifier = Modifier
@@ -319,14 +325,14 @@ internal fun SpinAndWinPopupContent(
             modifier = Modifier
               .size(48.dp)
               .clip(CircleShape)
-              .background(SpinCardDark)
-              .border(1.dp, SpinGold.copy(alpha = 0.4f), CircleShape)
+              .background(SpinCardLight)
+              .border(1.dp, SpinGold.copy(alpha = 0.5f), CircleShape)
               .testTag("spin_mute_button")
           ) {
             Icon(
               imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
               contentDescription = if (isMuted) "Unmute Spin Sound" else "Mute Spin Sound",
-              tint = if (isMuted) TextSecondaryDark else SpinGold
+              tint = if (isMuted) TextMutedLight else SpinGoldDark
             )
           }
 
@@ -336,7 +342,7 @@ internal fun SpinAndWinPopupContent(
           ) {
             Text(
               text = "Spin & Win",
-              color = SpinGold,
+              color = PureBlack,
               fontFamily = FontFamily.Serif,
               fontWeight = FontWeight.Bold,
               fontSize = 22.sp,
@@ -344,7 +350,7 @@ internal fun SpinAndWinPopupContent(
             )
             Text(
               text = "One spin every 24 hours.",
-              color = TextSecondaryDark,
+              color = TextSecondaryLight,
               fontSize = 12.sp,
               textAlign = TextAlign.Center
             )
@@ -356,14 +362,14 @@ internal fun SpinAndWinPopupContent(
             modifier = Modifier
               .size(48.dp)
               .clip(CircleShape)
-              .background(SpinCardDark)
-              .border(1.dp, SpinGold.copy(alpha = 0.4f), CircleShape)
+              .background(SpinCardLight)
+              .border(1.dp, SpinGold.copy(alpha = 0.5f), CircleShape)
               .testTag("spin_close_button")
           ) {
             Icon(
               imageVector = Icons.Default.Close,
               contentDescription = "Close Spin & Win",
-              tint = if (isSpinning) TextSecondaryDark.copy(alpha = 0.4f) else Color.White
+              tint = if (isSpinning) TextMutedLight.copy(alpha = 0.4f) else PureBlack
             )
           }
         }
@@ -378,9 +384,9 @@ internal fun SpinAndWinPopupContent(
         // Cooldown Countdown Banner (HH:MM:SS)
         if (countdownText.isNotBlank() && (!spinStatus.canSpin || spinResult != null)) {
           Surface(
-            color = SpinCardDark,
+            color = LightGoldTint,
             shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, SpinGold.copy(alpha = 0.45f)),
+            border = BorderStroke(1.dp, SpinGold.copy(alpha = 0.55f)),
             modifier = Modifier
               .fillMaxWidth()
               .testTag("spin_cooldown_banner")
@@ -395,13 +401,13 @@ internal fun SpinAndWinPopupContent(
               Icon(
                 imageVector = Icons.Default.Timer,
                 contentDescription = null,
-                tint = SpinGold,
+                tint = SpinGoldDark,
                 modifier = Modifier.size(18.dp)
               )
               Spacer(modifier = Modifier.width(8.dp))
               Text(
                 text = "Next spin in $countdownText",
-                color = Color.White,
+                color = PureBlack,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp,
                 fontFamily = FontFamily.Monospace
@@ -427,7 +433,7 @@ internal fun SpinAndWinPopupContent(
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
               containerColor = SpinGold,
-              contentColor = SpinBgDark
+              contentColor = PureBlack
             ),
             modifier = Modifier
               .fillMaxWidth()
@@ -440,7 +446,7 @@ internal fun SpinAndWinPopupContent(
           // Error Message Card (if RPC returned an error or offline)
           if (!spinError.isNullOrBlank()) {
             Surface(
-              color = RedDiscount.copy(alpha = 0.14f),
+              color = Color(0xFFFEF2F2),
               shape = RoundedCornerShape(12.dp),
               border = BorderStroke(1.dp, RedDiscount.copy(alpha = 0.55f)),
               modifier = Modifier
@@ -460,7 +466,7 @@ internal fun SpinAndWinPopupContent(
                 )
                 Text(
                   text = spinError,
-                  color = Color.White,
+                  color = PureBlack,
                   fontSize = 13.sp,
                   fontWeight = FontWeight.Medium
                 )
@@ -476,9 +482,9 @@ internal fun SpinAndWinPopupContent(
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
               containerColor = SpinGold,
-              contentColor = SpinBgDark,
-              disabledContainerColor = SpinGold.copy(alpha = 0.25f),
-              disabledContentColor = TextSecondaryDark
+              contentColor = PureBlack,
+              disabledContainerColor = LightSurfaceVariant,
+              disabledContentColor = TextMutedLight
             ),
             modifier = Modifier
               .fillMaxWidth()
@@ -487,7 +493,7 @@ internal fun SpinAndWinPopupContent(
           ) {
             if (isLoading) {
               CircularProgressIndicator(
-                color = SpinBgDark,
+                color = PureBlack,
                 strokeWidth = 2.dp,
                 modifier = Modifier.size(20.dp)
               )
@@ -506,7 +512,7 @@ internal fun SpinAndWinPopupContent(
               onClick = onLoginClick,
               shape = RoundedCornerShape(12.dp),
               border = BorderStroke(1.2.dp, SpinGold),
-              colors = ButtonDefaults.outlinedButtonColors(contentColor = SpinGold),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = PureBlack),
               modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
@@ -515,6 +521,7 @@ internal fun SpinAndWinPopupContent(
               Icon(
                 imageVector = Icons.Default.Lock,
                 contentDescription = null,
+                tint = SpinGoldDark,
                 modifier = Modifier.size(16.dp)
               )
               Spacer(modifier = Modifier.width(8.dp))
@@ -604,7 +611,7 @@ private fun SpinWheelSection(
         SpinWheelGeometry.segments.forEach { segment ->
           val midAngleDeg = -90f + segment.index * sweep + sweep / 2f
           val isRetry = segment.label == "RETRY"
-          labelPaint.color = if (isRetry) TextSecondaryDark.toArgb() else SpinGoldHighlight.toArgb()
+          labelPaint.color = if (isRetry) TextMutedLight.toArgb() else PureBlack.toArgb()
 
           drawContext.canvas.nativeCanvas.save()
           drawContext.canvas.nativeCanvas.rotate(midAngleDeg + 90f, center.x, center.y)
@@ -647,7 +654,7 @@ private fun SpinWheelSection(
           val pegX = center.x + ((radius - 1.dp.toPx()) * cos(angleRad)).toFloat()
           val pegY = center.y + ((radius - 1.dp.toPx()) * sin(angleRad)).toFloat()
           drawCircle(
-            color = SpinGoldHighlight,
+            color = SpinGoldDark,
             radius = 2.5.dp.toPx(),
             center = Offset(pegX, pegY)
           )
@@ -656,7 +663,7 @@ private fun SpinWheelSection(
 
       // Stationary center gold cap
       drawCircle(
-        color = SpinBgDark,
+        color = PureWhite,
         radius = radius * 0.19f,
         center = center
       )
@@ -667,7 +674,7 @@ private fun SpinWheelSection(
         style = Stroke(width = 2.5.dp.toPx())
       )
       drawCircle(
-        color = SpinGoldHighlight,
+        color = SpinGold,
         radius = radius * 0.07f,
         center = center
       )
@@ -689,14 +696,14 @@ private fun SpinWheelSection(
           lineTo(size.width * 0.50f, size.height - 2.dp.toPx())
           close()
         }
-        drawPath(path = pointerPath, color = SpinGoldHighlight)
+        drawPath(path = pointerPath, color = SpinGold)
         drawPath(
           path = pointerPath,
-          color = SpinBgDark,
+          color = PureBlack,
           style = Stroke(width = 2.dp.toPx())
         )
         drawCircle(
-          color = SpinGold,
+          color = SpinGoldDark,
           radius = 4.dp.toPx(),
           center = pivot
         )
@@ -713,9 +720,9 @@ private fun SpinResultCard(
 ) {
   if (result.isRetry) {
     Surface(
-      color = SpinCardDark,
+      color = SpinCardLight,
       shape = RoundedCornerShape(14.dp),
-      border = BorderStroke(1.dp, SpinGold.copy(alpha = 0.45f)),
+      border = BorderStroke(1.dp, SpinGold.copy(alpha = 0.5f)),
       modifier = Modifier
         .fillMaxWidth()
         .testTag("spin_result_retry_card")
@@ -728,12 +735,12 @@ private fun SpinResultCard(
         Icon(
           imageVector = Icons.Default.Refresh,
           contentDescription = null,
-          tint = SpinGold,
+          tint = SpinGoldDark,
           modifier = Modifier.size(30.dp)
         )
         Text(
           text = "No reward this time. Try again in 24 hours.",
-          color = Color.White,
+          color = PureBlack,
           fontWeight = FontWeight.SemiBold,
           fontSize = 14.sp,
           textAlign = TextAlign.Center
@@ -745,7 +752,7 @@ private fun SpinResultCard(
 
   val coupon = result.couponCode.orEmpty()
   Surface(
-    color = SpinCardDark,
+    color = LightGoldTint,
     shape = RoundedCornerShape(14.dp),
     border = BorderStroke(1.5.dp, SpinGold),
     modifier = Modifier
@@ -759,7 +766,7 @@ private fun SpinResultCard(
     ) {
       Text(
         text = "You won ${result.label}",
-        color = SpinGoldHighlight,
+        color = PureBlack,
         fontFamily = FontFamily.Serif,
         fontWeight = FontWeight.Bold,
         fontSize = 19.sp,
@@ -768,9 +775,9 @@ private fun SpinResultCard(
 
       if (coupon.isNotBlank()) {
         Surface(
-          color = SpinBgDark,
+          color = PureWhite,
           shape = RoundedCornerShape(10.dp),
-          border = BorderStroke(1.dp, SpinGold.copy(alpha = 0.7f)),
+          border = BorderStroke(1.dp, SpinGold),
           modifier = Modifier.fillMaxWidth()
         ) {
           Row(
@@ -783,13 +790,13 @@ private fun SpinResultCard(
             Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = "COUPON CODE",
-                color = TextSecondaryDark,
+                color = TextSecondaryLight,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
               )
               Text(
                 text = coupon,
-                color = SpinGold,
+                color = SpinGoldDark,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 16.sp
@@ -801,8 +808,8 @@ private fun SpinResultCard(
               shape = RoundedCornerShape(8.dp),
               contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
               colors = ButtonDefaults.buttonColors(
-                containerColor = if (copied) GreenStock else SpinGold,
-                contentColor = if (copied) Color.White else BlackMain
+                containerColor = if (copied) Color(0xFF059669) else SpinGold,
+                contentColor = if (copied) PureWhite else PureBlack
               ),
               modifier = Modifier
                 .height(36.dp)
@@ -827,7 +834,7 @@ private fun SpinResultCard(
       if (!result.couponExpiresAt.isNullOrBlank()) {
         Text(
           text = "Expires: ${SpinWheelGeometry.formatReadableDate(result.couponExpiresAt)}",
-          color = TextSecondaryDark,
+          color = TextSecondaryLight,
           fontSize = 12.sp,
           textAlign = TextAlign.Center
         )

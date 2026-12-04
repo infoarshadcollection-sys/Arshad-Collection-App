@@ -99,40 +99,6 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun testIsTestOrderDetection() {
-    val genuineOrder = com.example.data.model.CustomerOrder(
-      id = 1L,
-      orderNumber = "ORD-2026-9921",
-      customerName = "Muhammad Tariq Khan",
-      email = "tariq.khan@gmail.com",
-      phone = "03219876543",
-      shippingAddress = "House 42, Street 7, F-8/2, Islamabad",
-      city = "Islamabad",
-      area = "F-8/2",
-      items = emptyList(),
-      subtotal = 8300.0,
-      total = 8500.0,
-      paymentMethod = "COD"
-    )
-    assertFalse("Genuine customer order must not be flagged as test order", com.example.ui.components.isTestOrder(genuineOrder))
-
-    val dummyOrder1 = genuineOrder.copy(customerName = "Test User")
-    assertTrue("Order with 'Test' in name must be detected", com.example.ui.components.isTestOrder(dummyOrder1))
-
-    val dummyOrder2 = genuineOrder.copy(customerName = "Demo Customer")
-    assertTrue("Order with 'Demo' in name must be detected", com.example.ui.components.isTestOrder(dummyOrder2))
-
-    val dummyOrder3 = genuineOrder.copy(customerName = "Sample Buyer")
-    assertTrue("Order with 'Sample' in name must be detected", com.example.ui.components.isTestOrder(dummyOrder3))
-
-    val dummyOrder4 = genuineOrder.copy(phone = "03001234567")
-    assertTrue("Order with dummy phone 03001234567 must be detected", com.example.ui.components.isTestOrder(dummyOrder4))
-
-    val dummyOrder5 = genuineOrder.copy(email = "test@example.com")
-    assertTrue("Order with test email prefix must be detected", com.example.ui.components.isTestOrder(dummyOrder5))
-  }
-
-  @Test
   fun testOfficialEmailAddress() {
     val officialEmail = "info@arshadcollection.store"
     assertEquals("info@arshadcollection.store", com.example.data.supabase.SupabaseEmailService.ADMIN_EMAIL)

@@ -30,52 +30,15 @@ data class SupabaseSchemaInfo(
   val hasDeletionsTable: Boolean = false,
   val hasReviewsTable: Boolean = false,
   val hasCustomersTable: Boolean = false,
+  val hasCouriersTable: Boolean = false,
+  val hasCartItemsTable: Boolean = false,
+  val hasWishlistItemsTable: Boolean = false,
+  val hasSavedAddressesTable: Boolean = false,
+  val hasProductAlertsTable: Boolean = false,
+  val hasSpinTables: Boolean = false,
   val hasRealtimeEnabled: Boolean = true,
   val isSchemaInspected: Boolean = false
 )
-
-data class TableVerificationResult(
-  val tableName: String,
-  val existsInSchemaCache: Boolean,
-  val restHttpStatus: Int,
-  val rlsReadable: Boolean,
-  val rowCountSampled: Int = 0,
-  val missingColumns: List<String> = emptyList(),
-  val errorCode: String = "",
-  val errorMessage: String = ""
-) {
-  val isHealthy: Boolean
-    get() = existsInSchemaCache && rlsReadable && missingColumns.isEmpty()
-}
-
-data class SelfHealingStatus(
-  val isHealing: Boolean = false,
-  val lastHealAtMs: Long = 0L,
-  val lastHealSummary: String = "Auto-sync monitor ready",
-  val healedPgrst205Count: Int = 0,
-  val healedPgrst204Count: Int = 0,
-  val healedRls42501Count: Int = 0,
-  val healedNetworkRetryCount: Int = 0,
-  val serverMigrationActive: Boolean = false
-) {
-  val totalHealedCount: Int
-    get() = healedPgrst205Count + healedPgrst204Count + healedRls42501Count + healedNetworkRetryCount
-}
-
-data class LiveBackendVerificationReport(
-  val checkedAtMs: Long = System.currentTimeMillis(),
-  val openApiReachable: Boolean = false,
-  val openApiError: String = "",
-  val tableResults: List<TableVerificationResult> = emptyList(),
-  val realtimeConnected: Boolean = false,
-  val realtimeChannels: Map<String, String> = emptyMap(),
-  val migrationRequired: Boolean = false,
-  val autoHealApplied: Boolean = false,
-  val autoHealSummary: String = ""
-) {
-  val isFullyVerified: Boolean
-    get() = openApiReachable && !migrationRequired && tableResults.all { it.isHealthy }
-}
 
 sealed interface RealtimeConnectionState {
   object Disconnected : RealtimeConnectionState

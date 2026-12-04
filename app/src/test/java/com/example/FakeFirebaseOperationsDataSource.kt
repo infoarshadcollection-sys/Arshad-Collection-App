@@ -73,29 +73,29 @@ class FakeFirebaseOperationsDataSource : FirebaseOperationsDataSource {
   override fun observeBanners(): Flow<List<HomeBanner>> =
     bannersState.map { it.values.sortedWith(compareBy<HomeBanner> { b -> b.sortOrder }.thenBy { b -> b.id }) }
 
-  override fun observeCouponsAdmin(isAdmin: Boolean): Flow<List<Coupon>> =
+  fun observeCouponsAdmin(isAdmin: Boolean): Flow<List<Coupon>> =
     couponsState.map { map ->
       if (isAdmin) map.values.toList() else emptyList()
     }
 
   override fun observeAppSettings(): Flow<AppSettings?> = settingsState
 
-  override fun observeReturnRequests(userId: String, isAdmin: Boolean): Flow<List<ReturnExchangeRequest>> =
+  override fun observeReturnRequests(userId: String): Flow<List<ReturnExchangeRequest>> =
     returnsState.map { map ->
       map.values
-        .filter { (ownerUid, _) -> isAdmin || (userId.isNotBlank() && ownerUid == userId) }
+        .filter { (ownerUid, _) -> userId.isNotBlank() && ownerUid == userId }
         .map { it.second }
         .sortedByDescending { it.createdAt }
     }
 
-  override fun observeAccountDeletionRequests(userId: String, isAdmin: Boolean): Flow<List<AccountDeletionRequest>> =
+  override fun observeAccountDeletionRequests(userId: String): Flow<List<AccountDeletionRequest>> =
     deletionsState.map { map ->
       map.values
-        .filter { req -> isAdmin || (userId.isNotBlank() && req.userId == userId) }
+        .filter { req -> userId.isNotBlank() && req.userId == userId }
         .sortedByDescending { it.createdAt }
     }
 
-  override suspend fun upsertFlashSale(sale: FlashSale): Result<FlashSale> {
+  suspend fun upsertFlashSale(sale: FlashSale): Result<FlashSale> {
     checkWriteError<FlashSale>()?.let { return it }
     val remoteId = sale.remoteId.ifBlank { UUID.randomUUID().toString() }
     val stored = sale.copy(
@@ -109,7 +109,7 @@ class FakeFirebaseOperationsDataSource : FirebaseOperationsDataSource {
     return Result.success(stored)
   }
 
-  override suspend fun toggleFlashSaleActive(remoteId: String, isActive: Boolean): Result<Unit> {
+  suspend fun toggleFlashSaleActive(remoteId: String, isActive: Boolean): Result<Unit> {
     checkWriteError<Unit>()?.let { return it }
     val next = LinkedHashMap(flashSalesState.value)
     val existing = next[remoteId] ?: return Result.failure(IllegalArgumentException("Flash sale not found: $remoteId"))
@@ -119,7 +119,7 @@ class FakeFirebaseOperationsDataSource : FirebaseOperationsDataSource {
     return Result.success(Unit)
   }
 
-  override suspend fun deleteFlashSale(remoteId: String): Result<Unit> {
+  suspend fun deleteFlashSale(remoteId: String): Result<Unit> {
     checkWriteError<Unit>()?.let { return it }
     val next = LinkedHashMap(flashSalesState.value)
     next.remove(remoteId)
@@ -128,7 +128,7 @@ class FakeFirebaseOperationsDataSource : FirebaseOperationsDataSource {
     return Result.success(Unit)
   }
 
-  override suspend fun upsertBanner(banner: HomeBanner): Result<HomeBanner> {
+  suspend fun upsertBanner(banner: HomeBanner): Result<HomeBanner> {
     checkWriteError<HomeBanner>()?.let { return it }
     val remoteId = banner.remoteId.ifBlank { UUID.randomUUID().toString() }
     val stored = banner.copy(
@@ -142,7 +142,7 @@ class FakeFirebaseOperationsDataSource : FirebaseOperationsDataSource {
     return Result.success(stored)
   }
 
-  override suspend fun deleteBanner(remoteId: String): Result<Unit> {
+  suspend fun deleteBanner(remoteId: String): Result<Unit> {
     checkWriteError<Unit>()?.let { return it }
     val next = LinkedHashMap(bannersState.value)
     next.remove(remoteId)
@@ -151,7 +151,7 @@ class FakeFirebaseOperationsDataSource : FirebaseOperationsDataSource {
     return Result.success(Unit)
   }
 
-  override suspend fun upsertCoupon(coupon: Coupon): Result<Unit> {
+  suspend fun upsertCoupon(coupon: Coupon): Result<Unit> {
     checkWriteError<Unit>()?.let { return it }
     val code = coupon.code.trim().uppercase(Locale.ROOT)
     val next = LinkedHashMap(couponsState.value)
@@ -161,7 +161,7 @@ class FakeFirebaseOperationsDataSource : FirebaseOperationsDataSource {
     return Result.success(Unit)
   }
 
-  override suspend fun toggleCouponActive(code: String, isActive: Boolean): Result<Unit> {
+  suspend fun toggleCouponActive(code: String, isActive: Boolean): Result<Unit> {
     checkWriteError<Unit>()?.let { return it }
     val norm = code.trim().uppercase(Locale.ROOT)
     val next = LinkedHashMap(couponsState.value)
@@ -172,7 +172,7 @@ class FakeFirebaseOperationsDataSource : FirebaseOperationsDataSource {
     return Result.success(Unit)
   }
 
-  override suspend fun deleteCoupon(code: String): Result<Unit> {
+  suspend fun deleteCoupon(code: String): Result<Unit> {
     checkWriteError<Unit>()?.let { return it }
     val norm = code.trim().uppercase(Locale.ROOT)
     val next = LinkedHashMap(couponsState.value)
@@ -190,7 +190,7 @@ class FakeFirebaseOperationsDataSource : FirebaseOperationsDataSource {
     return Result.success(c?.takeIf { it.isActive })
   }
 
-  override suspend fun upsertAppSettings(settings: AppSettings): Result<AppSettings> {
+  suspend fun upsertAppSettings(settings: AppSettings): Result<AppSettings> {
     checkWriteError<AppSettings>()?.let { return it }
     val stored = settings.copy(updatedAt = System.currentTimeMillis())
     settingsState.value = stored
@@ -213,7 +213,7 @@ class FakeFirebaseOperationsDataSource : FirebaseOperationsDataSource {
     return Result.success(remoteId)
   }
 
-  override suspend fun updateReturnRequestStatus(remoteId: String, status: String, adminNotes: String): Result<Unit> {
+  suspend fun updateReturnRequestStatus(remoteId: String, status: String, adminNotes: String): Result<Unit> {
     checkWriteError<Unit>()?.let { return it }
     val next = LinkedHashMap(returnsState.value)
     val pair = next[remoteId] ?: return Result.failure(IllegalArgumentException("Return request not found"))
@@ -238,7 +238,7 @@ class FakeFirebaseOperationsDataSource : FirebaseOperationsDataSource {
     return Result.success(remoteId)
   }
 
-  override suspend fun updateAccountDeletionStatus(remoteId: String, status: String, adminNotes: String): Result<Unit> {
+  suspend fun updateAccountDeletionStatus(remoteId: String, status: String, adminNotes: String): Result<Unit> {
     checkWriteError<Unit>()?.let { return it }
     val next = LinkedHashMap(deletionsState.value)
     val existing = next[remoteId] ?: return Result.failure(IllegalArgumentException("Deletion request not found"))

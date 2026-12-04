@@ -45,7 +45,7 @@ fun ProductComparisonDialog(
         .fillMaxHeight(0.88f)
         .clip(RoundedCornerShape(16.dp))
         .border(1.dp, GoldPrimary.copy(alpha = 0.5f), RoundedCornerShape(16.dp)),
-      color = BlackSurface
+      color = PureWhite
     ) {
       Column(
         modifier = Modifier
@@ -66,7 +66,7 @@ fun ProductComparisonDialog(
             Text(
               "Product Comparison (${products.size}/4)",
               fontWeight = FontWeight.Bold,
-              color = GoldPrimary,
+              color = PureBlack,
               fontSize = 17.sp
             )
           }
@@ -74,16 +74,16 @@ fun ProductComparisonDialog(
           Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (products.isNotEmpty()) {
               TextButton(onClick = onClearAll) {
-                Text("Clear All", color = TextSecondaryDark, fontSize = 12.sp)
+                Text("Clear All", color = TextSecondaryLight, fontSize = 12.sp)
               }
             }
             IconButton(onClick = onDismiss) {
-              Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+              Icon(Icons.Default.Close, contentDescription = "Close", tint = PureBlack)
             }
           }
         }
 
-        HorizontalDivider(color = BlackDivider, modifier = Modifier.padding(vertical = 10.dp))
+        HorizontalDivider(color = LightDivider, modifier = Modifier.padding(vertical = 10.dp))
 
         if (products.isEmpty()) {
           Box(
@@ -96,9 +96,9 @@ fun ProductComparisonDialog(
               horizontalAlignment = Alignment.CenterHorizontally,
               verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-              Icon(Icons.Outlined.Compare, contentDescription = null, tint = TextMutedDark, modifier = Modifier.size(48.dp))
-              Text("No products selected for comparison", color = TextSecondaryDark, fontSize = 14.sp)
-              Text("Tap 'Compare' on any product page to see side-by-side details.", color = TextMutedDark, fontSize = 12.sp, textAlign = TextAlign.Center)
+              Icon(Icons.Outlined.Compare, contentDescription = null, tint = TextMutedLight, modifier = Modifier.size(48.dp))
+              Text("No products selected for comparison", color = PureBlack, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+              Text("Tap 'Compare' on any product page to see side-by-side details.", color = TextMutedLight, fontSize = 12.sp, textAlign = TextAlign.Center)
             }
           }
         } else {
@@ -115,7 +115,7 @@ fun ProductComparisonDialog(
             // Header Row with Images & Remove Buttons
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
               Box(modifier = Modifier.width(110.dp).padding(top = 20.dp)) {
-                Text("Feature", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("Feature", color = GoldDark, fontWeight = FontWeight.Bold, fontSize = 13.sp)
               }
 
               products.forEach { p ->
@@ -128,7 +128,7 @@ fun ProductComparisonDialog(
                     modifier = Modifier
                       .size(110.dp)
                       .clip(RoundedCornerShape(8.dp))
-                      .background(BlackSurfaceVariant)
+                      .background(LightSurfaceVariant)
                   ) {
                     ProductImageView(
                       imageSource = p.images.firstOrNull() ?: "",
@@ -141,15 +141,15 @@ fun ProductComparisonDialog(
                       modifier = Modifier
                         .align(Alignment.TopEnd)
                         .size(24.dp)
-                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                        .background(PureWhite.copy(alpha = 0.9f), RoundedCornerShape(4.dp))
                     ) {
-                      Icon(Icons.Default.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(14.dp))
+                      Icon(Icons.Default.Close, contentDescription = "Remove", tint = PureBlack, modifier = Modifier.size(14.dp))
                     }
                   }
 
                   Text(
                     p.name,
-                    color = Color.White,
+                    color = PureBlack,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
                     maxLines = 2,
@@ -159,14 +159,14 @@ fun ProductComparisonDialog(
               }
             }
 
-            HorizontalDivider(color = BlackDivider, modifier = Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(color = LightDivider, modifier = Modifier.padding(vertical = 8.dp))
 
             // Compare Attributes
             ComparisonRow(label = "Price", products = products) { p ->
               Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(CurrencyFormatter.format(p.currentPrice), color = GoldPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                Text(CurrencyFormatter.format(p.currentPrice), color = GoldDark, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                 if (p.discountPercent > 0) {
-                  Text("${p.discountPercent}% OFF", color = GreenStock, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                  Text("${p.discountPercent}% OFF", color = Color(0xFF065F46), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
               }
             }
@@ -174,12 +174,12 @@ fun ProductComparisonDialog(
             ComparisonRow(label = "Stock Status", products = products) { p ->
               val inStock = p.stock > 0
               Surface(
-                color = if (inStock) GreenStock.copy(alpha = 0.15f) else RedDiscount.copy(alpha = 0.15f),
+                color = if (inStock) Color(0xFFECFDF5) else Color(0xFFFEF2F2),
                 shape = RoundedCornerShape(4.dp)
               ) {
                 Text(
                   if (inStock) "In Stock (${p.stock})" else "Out of Stock",
-                  color = if (inStock) GreenStock else RedDiscount,
+                  color = if (inStock) Color(0xFF065F46) else RedDiscount,
                   fontSize = 11.sp,
                   fontWeight = FontWeight.Bold,
                   modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -188,13 +188,19 @@ fun ProductComparisonDialog(
             }
 
             ComparisonRow(label = "Customer Rating", products = products) { p ->
-              Text("★ ${p.rating} (${p.reviewCount} reviews)", color = Color.White, fontSize = 11.sp)
+              if (p.reviewCount > 0 && p.rating > 0f) {
+                val formatted = String.format(java.util.Locale.US, "%.1f", p.rating)
+                val label = if (p.reviewCount == 1) "review" else "reviews"
+                Text("★ $formatted (${p.reviewCount} $label)", color = PureBlack, fontSize = 11.sp)
+              } else {
+                Text("No reviews yet", color = TextMutedLight, fontSize = 11.sp)
+              }
             }
 
             ComparisonRow(label = "Sizes", products = products) { p ->
               Text(
                 if (p.sizes.isNotEmpty()) p.sizes.joinToString(", ") else "Standard Size",
-                color = TextSecondaryDark,
+                color = TextSecondaryLight,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center
               )
@@ -203,32 +209,32 @@ fun ProductComparisonDialog(
             ComparisonRow(label = "Available Colors", products = products) { p ->
               Text(
                 if (p.colors.isNotEmpty()) p.colors.joinToString(", ") else "Single Color",
-                color = TextSecondaryDark,
+                color = TextSecondaryLight,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center
               )
             }
 
             ComparisonRow(label = "Category", products = products) { p ->
-              Text(p.categoryId.replace("_", " ").capitalize(), color = TextSecondaryDark, fontSize = 11.sp)
+              Text(p.categoryId.replace("_", " ").capitalize(), color = TextSecondaryLight, fontSize = 11.sp)
             }
 
             ComparisonRow(label = "Description", products = products) { p ->
               Text(
                 p.shortDescription.ifBlank { p.description.take(50) + "..." },
-                color = TextMutedDark,
+                color = TextMutedLight,
                 fontSize = 10.sp,
                 textAlign = TextAlign.Center,
                 lineHeight = 13.sp
               )
             }
 
-            HorizontalDivider(color = BlackDivider, modifier = Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(color = LightDivider, modifier = Modifier.padding(vertical = 8.dp))
 
             // Action Row: Add to Cart
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
               Box(modifier = Modifier.width(110.dp)) {
-                Text("Action", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("Action", color = GoldDark, fontWeight = FontWeight.Bold, fontSize = 12.sp)
               }
               products.forEach { p ->
                 Box(modifier = Modifier.width(160.dp)) {
@@ -237,7 +243,7 @@ fun ProductComparisonDialog(
                     enabled = p.stock > 0,
                     colors = ButtonDefaults.buttonColors(
                       containerColor = GoldPrimary,
-                      contentColor = BlackMain
+                      contentColor = PureBlack
                     ),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth().height(36.dp)
@@ -270,7 +276,7 @@ private fun ComparisonRow(
   ) {
     Text(
       text = label,
-      color = Color.White,
+      color = PureBlack,
       fontWeight = FontWeight.SemiBold,
       fontSize = 12.sp,
       modifier = Modifier.width(110.dp)
@@ -285,5 +291,5 @@ private fun ComparisonRow(
       }
     }
   }
-  HorizontalDivider(color = BlackDivider.copy(alpha = 0.5f))
+  HorizontalDivider(color = LightDivider)
 }

@@ -63,12 +63,12 @@ fun CartScreen(
     )
   } else {
     Scaffold(
-      containerColor = MaterialTheme.colorScheme.background,
+      containerColor = PureWhite,
       bottomBar = {
         Surface(
-          color = BlackSurface,
-          shadowElevation = 8.dp,
-          border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+          color = PureWhite,
+          shadowElevation = 6.dp,
+          border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
           modifier = Modifier.fillMaxWidth()
         ) {
           Column(
@@ -84,12 +84,12 @@ fun CartScreen(
               verticalAlignment = Alignment.CenterVertically
             ) {
               Column {
-                Text("Total Amount", color = TextSecondaryDark, fontSize = 12.sp)
+                Text("Total Amount", color = TextSecondaryLight, fontSize = 12.sp)
                 Text(
                   text = CurrencyFormatter.format(cartSummary.grandTotal),
                   style = MaterialTheme.typography.titleLarge,
                   fontWeight = FontWeight.ExtraBold,
-                  color = GoldPrimary
+                  color = PureBlack
                 )
               }
 
@@ -102,7 +102,7 @@ fun CartScreen(
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
                   containerColor = GoldPrimary,
-                  contentColor = BlackMain
+                  contentColor = PureBlack
                 )
               ) {
                 Text("Checkout", fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -117,11 +117,12 @@ fun CartScreen(
       LazyColumn(
         modifier = Modifier
           .fillMaxSize()
+          .background(PureWhite)
           .padding(paddingValues),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
       ) {
-        // 1. Free Shipping Progress Bar (Controlled by Admin Panel Settings)
+        // 1. Free Shipping Progress Bar
         if (appSettings.isFreeDeliveryEnabled) {
           item {
             val isUnlocked = DeliveryCalculator.isFreeDeliveryUnlocked(cartSummary.subtotal, appSettings)
@@ -134,8 +135,8 @@ fun CartScreen(
               modifier = Modifier
                 .fillMaxWidth()
                 .testTag("cart_free_delivery_card"),
-              colors = CardDefaults.cardColors(containerColor = BlackCard),
-              border = androidx.compose.foundation.BorderStroke(1.dp, if (isUnlocked) GreenStock.copy(alpha = 0.6f) else BlackCardBorder),
+              colors = CardDefaults.cardColors(containerColor = if (isUnlocked) Color(0xFFECFDF5) else PureWhite),
+              border = androidx.compose.foundation.BorderStroke(1.dp, if (isUnlocked) GreenStock.copy(alpha = 0.6f) else LightCardBorder),
               shape = RoundedCornerShape(10.dp)
             ) {
               Column(
@@ -154,14 +155,14 @@ fun CartScreen(
                     Icon(
                       imageVector = Icons.Outlined.LocalShipping,
                       contentDescription = "Free Delivery Progress",
-                      tint = if (isUnlocked) GreenStock else GoldPrimary,
+                      tint = if (isUnlocked) Color(0xFF065F46) else GoldPrimary,
                       modifier = Modifier.size(16.dp)
                     )
                     Text(
                       text = progressMessage,
                       fontSize = 12.sp,
                       fontWeight = FontWeight.Bold,
-                      color = if (isUnlocked) GreenStock else Color.White
+                      color = if (isUnlocked) Color(0xFF065F46) else PureBlack
                     )
                   }
                 }
@@ -174,7 +175,7 @@ fun CartScreen(
                     .clip(RoundedCornerShape(3.dp))
                     .testTag("cart_free_delivery_progress"),
                   color = if (isUnlocked) GreenStock else GoldPrimary,
-                  trackColor = BlackSurfaceVariant
+                  trackColor = LightSurfaceVariant
                 )
               }
             }
@@ -195,19 +196,19 @@ fun CartScreen(
         item {
           Card(
             modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = BlackCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+            colors = CardDefaults.cardColors(containerColor = PureWhite),
+            border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
             shape = RoundedCornerShape(10.dp)
           ) {
             Column(
               modifier = Modifier.padding(14.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-              Text("Discount Voucher / Coupon", fontWeight = FontWeight.Bold, color = GoldLight, fontSize = 13.sp)
+              Text("Discount Voucher / Coupon", fontWeight = FontWeight.Bold, color = PureBlack, fontSize = 13.sp)
 
               if (appliedCoupon.isNotBlank()) {
                 Surface(
-                  color = GoldPrimary.copy(alpha = 0.15f),
+                  color = LightGoldTint,
                   shape = RoundedCornerShape(8.dp),
                   border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary),
                   modifier = Modifier.fillMaxWidth()
@@ -221,8 +222,8 @@ fun CartScreen(
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                      Icon(imageVector = Icons.Default.Check, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(16.dp))
-                      Text("Code '$appliedCoupon' Applied", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                      Icon(imageVector = Icons.Default.Check, contentDescription = null, tint = GoldDark, modifier = Modifier.size(16.dp))
+                      Text("Code '$appliedCoupon' Applied", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
 
                     Text(
@@ -243,17 +244,17 @@ fun CartScreen(
                   OutlinedTextField(
                     value = couponInput,
                     onValueChange = { couponInput = it },
-                    placeholder = { Text("e.g. ARSHAD10", fontSize = 13.sp) },
+                    placeholder = { Text("e.g. ARSHAD10", fontSize = 13.sp, color = TextMutedLight) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(8.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                       focusedBorderColor = GoldPrimary,
-                      unfocusedBorderColor = BlackCardBorder,
-                      focusedContainerColor = BlackSurfaceVariant,
-                      unfocusedContainerColor = BlackSurfaceVariant,
-                      focusedTextColor = Color.White,
-                      unfocusedTextColor = Color.White
+                      unfocusedBorderColor = LightCardBorder,
+                      focusedContainerColor = LightSurfaceVariant,
+                      unfocusedContainerColor = LightSurfaceVariant,
+                      focusedTextColor = PureBlack,
+                      unfocusedTextColor = PureBlack
                     )
                   )
 
@@ -266,7 +267,7 @@ fun CartScreen(
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
                       containerColor = GoldPrimary,
-                      contentColor = BlackMain
+                      contentColor = PureBlack
                     ),
                     modifier = Modifier.height(52.dp)
                   ) {
@@ -290,41 +291,41 @@ fun CartScreen(
         item {
           Card(
             modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = BlackCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+            colors = CardDefaults.cardColors(containerColor = PureWhite),
+            border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
             shape = RoundedCornerShape(10.dp)
           ) {
             Column(
               modifier = Modifier.padding(16.dp),
               verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              Text("Order Summary", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+              Text("Order Summary", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
 
-              Divider(color = BlackDivider)
+              HorizontalDivider(color = LightDivider)
 
               SummaryRow("Items Subtotal", CurrencyFormatter.format(cartSummary.subtotal))
 
               if (cartSummary.discount > 0) {
-                SummaryRow("Coupon Discount", "- ${CurrencyFormatter.format(cartSummary.discount)}", valueColor = GreenStock)
+                SummaryRow("Coupon Discount", "- ${CurrencyFormatter.format(cartSummary.discount)}", valueColor = Color(0xFF065F46))
               }
 
               SummaryRow(
                 label = "Delivery Fee (Nationwide)",
                 value = if (cartSummary.deliveryFee == 0.0) "FREE" else CurrencyFormatter.format(cartSummary.deliveryFee),
-                valueColor = if (cartSummary.deliveryFee == 0.0) GreenStock else Color.White
+                valueColor = if (cartSummary.deliveryFee == 0.0) Color(0xFF065F46) else PureBlack
               )
 
-              Divider(color = BlackDivider)
+              HorizontalDivider(color = LightDivider)
 
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
               ) {
-                Text("Total Amount", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Text("Total Amount", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                 Text(
                   text = CurrencyFormatter.format(cartSummary.grandTotal),
-                  color = GoldPrimary,
+                  color = GoldDark,
                   fontWeight = FontWeight.ExtraBold,
                   style = MaterialTheme.typography.titleLarge
                 )
@@ -349,8 +350,8 @@ fun CartScreen(
               .height(48.dp)
               .testTag("cart_whatsapp_order_button"),
             shape = RoundedCornerShape(10.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, WhatsAppGreen),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = WhatsAppGreen)
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF16A34A)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF15803D))
           ) {
             Icon(imageVector = Icons.Default.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
@@ -369,18 +370,15 @@ fun CartItemRow(
   onDecrease: () -> Unit,
   onRemove: () -> Unit
 ) {
-  val context = LocalContext.current
   val firstImg = item.product.images.firstOrNull() ?: ""
-  val imageResId = remember(firstImg) {
-    if (firstImg.isNotBlank()) {
-      context.resources.getIdentifier(firstImg, "drawable", context.packageName)
-    } else 0
-  }
+  val canIncrease = item.product.stock <= 0 || item.quantity < item.product.stock
 
   Card(
-    modifier = Modifier.fillMaxWidth(),
-    colors = CardDefaults.cardColors(containerColor = BlackCard),
-    border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("cart_item_card_${item.id}"),
+    colors = CardDefaults.cardColors(containerColor = PureWhite),
+    border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
     shape = RoundedCornerShape(12.dp)
   ) {
     Row(
@@ -395,7 +393,7 @@ fun CartItemRow(
         modifier = Modifier
           .size(76.dp)
           .clip(RoundedCornerShape(8.dp))
-          .background(BlackSurfaceVariant),
+          .background(LightSurfaceVariant),
         contentAlignment = Alignment.Center
       ) {
         ProductImageView(
@@ -409,13 +407,13 @@ fun CartItemRow(
       // Details
       Column(
         modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
       ) {
         Text(
           text = item.product.name,
           style = MaterialTheme.typography.bodyMedium,
           fontWeight = FontWeight.SemiBold,
-          color = Color.White,
+          color = PureBlack,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
@@ -424,7 +422,7 @@ fun CartItemRow(
           Text(
             text = "Variant: ${item.selectedSize}${if (item.selectedColor.isNotBlank()) " / ${item.selectedColor}" else ""}",
             fontSize = 11.sp,
-            color = TextSecondaryDark
+            color = TextSecondaryLight
           )
         }
 
@@ -432,54 +430,83 @@ fun CartItemRow(
           text = CurrencyFormatter.format(item.product.currentPrice),
           fontSize = 13.sp,
           fontWeight = FontWeight.Bold,
-          color = GoldPrimary
+          color = GoldDark
         )
 
         // Quantity controls
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
+          modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(LightSurfaceVariant)
+            .border(1.dp, LightCardBorder, RoundedCornerShape(8.dp))
         ) {
           IconButton(
             onClick = onDecrease,
             modifier = Modifier
-              .size(28.dp)
-              .clip(RoundedCornerShape(6.dp))
-              .background(BlackSurfaceVariant)
+              .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+              .testTag("cart_decrease_qty_${item.id}")
           ) {
-            Icon(imageVector = Icons.Default.Remove, contentDescription = "Decrease", tint = Color.White, modifier = Modifier.size(14.dp))
+            Icon(
+              imageVector = Icons.Default.Remove,
+              contentDescription = "Decrease quantity of ${item.product.name}",
+              tint = PureBlack,
+              modifier = Modifier.size(16.dp)
+            )
           }
 
-          Text("${item.quantity}", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
+          Text(
+            text = "${item.quantity}",
+            fontWeight = FontWeight.Bold,
+            color = PureBlack,
+            fontSize = 14.sp,
+            modifier = Modifier
+              .padding(horizontal = 8.dp)
+              .testTag("cart_item_qty_${item.id}")
+          )
 
           IconButton(
             onClick = onIncrease,
+            enabled = canIncrease,
             modifier = Modifier
-              .size(28.dp)
-              .clip(RoundedCornerShape(6.dp))
-              .background(BlackSurfaceVariant)
+              .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+              .testTag("cart_increase_qty_${item.id}")
           ) {
-            Icon(imageVector = Icons.Default.Add, contentDescription = "Increase", tint = Color.White, modifier = Modifier.size(14.dp))
+            Icon(
+              imageVector = Icons.Default.Add,
+              contentDescription = "Increase quantity of ${item.product.name}",
+              tint = if (canIncrease) GoldDark else TextMutedLight,
+              modifier = Modifier.size(16.dp)
+            )
           }
         }
       }
 
       // Remove button
-      IconButton(onClick = onRemove) {
-        Icon(imageVector = Icons.Outlined.Delete, contentDescription = "Remove", tint = RedDiscount.copy(alpha = 0.8f))
+      IconButton(
+        onClick = onRemove,
+        modifier = Modifier
+          .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+          .testTag("cart_remove_item_${item.id}")
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.Delete,
+          contentDescription = "Remove ${item.product.name}",
+          tint = RedDiscount.copy(alpha = 0.85f)
+        )
       }
     }
   }
 }
 
 @Composable
-fun SummaryRow(label: String, value: String, valueColor: Color = Color.White) {
+fun SummaryRow(label: String, value: String, valueColor: Color = PureBlack) {
   Row(
     modifier = Modifier.fillMaxWidth(),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically
   ) {
-    Text(label, color = TextSecondaryDark, fontSize = 13.sp)
+    Text(label, color = TextSecondaryLight, fontSize = 13.sp)
     Text(value, color = valueColor, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
   }
 }

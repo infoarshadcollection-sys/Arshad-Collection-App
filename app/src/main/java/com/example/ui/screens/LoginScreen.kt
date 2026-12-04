@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -12,16 +13,26 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.AutofillType
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -33,8 +44,12 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.components.ArshadBrandLogo
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ShopViewModel
+import com.example.util.PasswordCredentialHelper
+import com.example.util.SavedPasswordOutcome
 import com.example.util.SecurityHelper
+import com.example.util.connectAutofill
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun LoginScreen(
   viewModel: ShopViewModel,
@@ -44,148 +59,210 @@ fun LoginScreen(
   prefilledEmail: String = ""
 ) {
   var email by remember(prefilledEmail) { mutableStateOf(prefilledEmail) }
-  var username by remember { mutableStateOf("") }
   var password by remember { mutableStateOf("") }
   var isPasswordVisible by remember { mutableStateOf(false) }
-
   var clientError by remember { mutableStateOf<String?>(null) }
 
   val authLoading by viewModel.authLoading.collectAsState()
   val authError by viewModel.authError.collectAsState()
   val focusManager = LocalFocusManager.current
+  val context = LocalContext.current
+
+  // Offer saved credentials from Android / Google Password Manager automatically on launch
+  LaunchedEffect(Unit) {
+    if (prefilledEmail.isBlank() && email.isBlank() && password.isBlank()) {
+      val saved = PasswordCredentialHelper.fetchSavedPassword(context)
+      if (saved is SavedPasswordOutcome.Success) {
+        email = saved.email
+        password = saved.password
+        clientError = null
+        viewModel.clearAuthMessages()
+        viewModel.login(
+          email = saved.email,
+          password = saved.password,
+          onSuccess = onLoginSuccess
+        )
+      }
+    }
+  }
 
   fun handleLogin() {
     clientError = null
     viewModel.clearAuthMessages()
 
     val cleanEmail = email.trim()
-    val cleanUsername = username.trim()
-
-    // Enforce all 3 fields required
-    if (cleanEmail.isEmpty() || cleanUsername.isEmpty() || password.isEmpty()) {
-      clientError = "Email, username or password is incorrect."
+    if (cleanEmail.isEmpty()) {
+      clientError = "Please enter your email address."
+      return
+    }
+    if (!SecurityHelper.isValidEmail(cleanEmail)) {
+      clientError = "Please enter a valid email address."
+      return
+    }
+    if (password.isEmpty()) {
+      clientError = "Please enter your password."
       return
     }
 
     focusManager.clearFocus()
+    val enteredPassword = password
     viewModel.login(
       email = cleanEmail,
-      username = cleanUsername,
-      password = password,
-      onSuccess = onLoginSuccess
+      password = enteredPassword,
+      onSuccess = {
+        PasswordCredentialHelper.savePasswordAsync(context, cleanEmail, enteredPassword)
+        onLoginSuccess()
+      }
     )
   }
+
+  val fieldColors = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = GoldPrimary,
+    unfocusedBorderColor = LightCardBorder,
+    focusedTextColor = PureBlack,
+    unfocusedTextColor = PureBlack,
+    focusedContainerColor = PureWhite,
+    unfocusedContainerColor = LightSurfaceVariant,
+    focusedPlaceholderColor = TextMutedLight,
+    unfocusedPlaceholderColor = TextMutedLight,
+    cursorColor = GoldPrimary
+  )
 
   Box(
     modifier = Modifier
       .fillMaxSize()
-      .background(MaterialTheme.colorScheme.background)
+      .background(PureWhite)
+      .drawBehind {
+        drawCircle(
+          brush = Brush.radialGradient(
+            colors = listOf(GoldLight.copy(alpha = 0.28f), Color.Transparent),
+            center = Offset(size.width * 0.5f, 0f),
+            radius = size.width * 0.85f
+          )
+        )
+      }
   ) {
     Column(
       modifier = Modifier
         .fillMaxSize()
+        .statusBarsPadding()
+        .navigationBarsPadding()
+        .imePadding()
         .verticalScroll(rememberScrollState())
-        .padding(horizontal = 24.dp, vertical = 32.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.Center
+        .padding(horizontal = 24.dp, vertical = 20.dp),
+      horizontalAlignment = Alignment.CenterHorizontally
     ) {
-      Spacer(modifier = Modifier.height(12.dp))
-
-      // Official Arshad Collection Logo (Prominently centered at top)
-      ArshadBrandLogo(
-        size = 110,
-        modifier = Modifier.testTag("login_official_logo")
-      )
-
-      Spacer(modifier = Modifier.height(18.dp))
-
-      Text(
-        text = "Customer Login",
-        color = Color.White,
-        fontSize = 24.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.5.sp
-      )
-
-      Text(
-        text = "Welcome to Arshad Collection™ • Style • Quality • Trust",
-        color = GoldPrimary,
-        fontSize = 13.sp,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.padding(top = 4.dp, bottom = 24.dp)
-      )
-
-      // Login Card with exactly 3 fields: Email, Username, Password
-      Card(
+      Column(
         modifier = Modifier
           .fillMaxWidth()
-          .widthIn(max = 480.dp),
-        colors = CardDefaults.cardColors(containerColor = BlackCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.35f)),
-        shape = RoundedCornerShape(18.dp)
+          .widthIn(max = 440.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
       ) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(20.dp),
-          verticalArrangement = Arrangement.spacedBy(16.dp)
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Original Arshad Collection Logo
+        ArshadBrandLogo(
+          size = 80,
+          modifier = Modifier.testTag("login_official_logo")
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Text(
+          text = "Welcome Back",
+          color = PureBlack,
+          fontFamily = FontFamily.Serif,
+          fontSize = 26.sp,
+          fontWeight = FontWeight.Bold,
+          letterSpacing = 0.3.sp,
+          textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Text(
+          text = "Sign in to continue shopping with Arshad Collection",
+          color = TextSecondaryLight,
+          fontSize = 14.sp,
+          lineHeight = 20.sp,
+          textAlign = TextAlign.Center,
+          modifier = Modifier.padding(horizontal = 12.dp)
+        )
+
+        Spacer(modifier = Modifier.height(22.dp))
+
+        // Error Banner
+        val displayError = clientError ?: authError
+        AnimatedVisibility(
+          visible = displayError != null,
+          enter = fadeIn(),
+          exit = fadeOut()
         ) {
-          // Error Display
-          val displayError = clientError ?: authError
-          AnimatedVisibility(
-            visible = displayError != null,
-            enter = fadeIn(),
-            exit = fadeOut()
-          ) {
-            if (displayError != null) {
-              Surface(
-                color = MaterialTheme.colorScheme.error.copy(alpha = 0.15f),
-                shape = RoundedCornerShape(8.dp),
-                border = androidx.compose.foundation.BorderStroke(
-                  1.dp,
-                  MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-                ),
-                modifier = Modifier.fillMaxWidth()
+          if (displayError != null) {
+            Surface(
+              color = RedDiscount.copy(alpha = 0.08f),
+              shape = RoundedCornerShape(12.dp),
+              border = BorderStroke(1.dp, RedDiscount.copy(alpha = 0.35f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 16.dp)
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
               ) {
-                Row(
-                  modifier = Modifier.padding(12.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                  Icon(
-                    imageVector = Icons.Filled.ErrorOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(20.dp)
-                  )
-                  Text(
-                    text = displayError,
-                    color = MaterialTheme.colorScheme.error,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
-                  )
-                }
+                Icon(
+                  imageVector = Icons.Filled.ErrorOutline,
+                  contentDescription = null,
+                  tint = RedDiscount,
+                  modifier = Modifier.size(18.dp)
+                )
+                Text(
+                  text = displayError,
+                  color = RedDiscount,
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.Medium
+                )
               }
             }
           }
+        }
 
-          // Field 1: Email
+        // Field 1: Email Address
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          Text(
+            text = "Email Address",
+            color = PureBlack,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
+          )
           OutlinedTextField(
             value = email,
             onValueChange = {
               email = it
               clientError = null
+              if (authError != null) viewModel.clearAuthMessages()
             },
-            label = { Text("Email") },
-            placeholder = { Text("Registered email address") },
+            placeholder = {
+              Text(
+                text = "you@example.com",
+                fontSize = 14.sp
+              )
+            },
             leadingIcon = {
               Icon(
                 imageVector = Icons.Outlined.Email,
-                contentDescription = "Email",
-                tint = GoldPrimary
+                contentDescription = "Email Address",
+                tint = GoldDark,
+                modifier = Modifier.size(20.dp)
               )
             },
             singleLine = true,
+            shape = RoundedCornerShape(14.dp),
             keyboardOptions = KeyboardOptions(
               keyboardType = KeyboardType.Email,
               imeAction = ImeAction.Next
@@ -193,72 +270,52 @@ fun LoginScreen(
             keyboardActions = KeyboardActions(
               onNext = { focusManager.moveFocus(FocusDirection.Down) }
             ),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = GoldPrimary,
-              unfocusedBorderColor = Color.DarkGray,
-              focusedLabelColor = GoldPrimary,
-              unfocusedLabelColor = TextSecondaryDark,
-              focusedTextColor = Color.White,
-              unfocusedTextColor = Color.White,
-              cursorColor = GoldPrimary
-            ),
+            colors = fieldColors,
             modifier = Modifier
               .fillMaxWidth()
+              .connectAutofill(
+                autofillTypes = listOf(AutofillType.EmailAddress, AutofillType.Username),
+                onFill = { filled ->
+                  email = filled.trim()
+                  clientError = null
+                }
+              )
               .testTag("login_email_input")
           )
+        }
 
-          // Field 2: Username
-          OutlinedTextField(
-            value = username,
-            onValueChange = {
-              username = it
-              clientError = null
-            },
-            label = { Text("Username") },
-            placeholder = { Text("Your registered username") },
-            leadingIcon = {
-              Icon(
-                imageVector = Icons.Outlined.Person,
-                contentDescription = "Username",
-                tint = GoldPrimary
-              )
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-              keyboardType = KeyboardType.Text,
-              imeAction = ImeAction.Next
-            ),
-            keyboardActions = KeyboardActions(
-              onNext = { focusManager.moveFocus(FocusDirection.Down) }
-            ),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = GoldPrimary,
-              unfocusedBorderColor = Color.DarkGray,
-              focusedLabelColor = GoldPrimary,
-              unfocusedLabelColor = TextSecondaryDark,
-              focusedTextColor = Color.White,
-              unfocusedTextColor = Color.White,
-              cursorColor = GoldPrimary
-            ),
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("login_username_input")
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Field 2: Password
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+          Text(
+            text = "Password",
+            color = PureBlack,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
           )
-
-          // Field 3: Password
           OutlinedTextField(
             value = password,
             onValueChange = {
               password = it
               clientError = null
+              if (authError != null) viewModel.clearAuthMessages()
             },
-            label = { Text("Password") },
-            placeholder = { Text("Enter your password") },
+            placeholder = {
+              Text(
+                text = "Enter your password",
+                fontSize = 14.sp
+              )
+            },
             leadingIcon = {
               Icon(
                 imageVector = Icons.Outlined.Lock,
                 contentDescription = "Password",
-                tint = GoldPrimary
+                tint = GoldDark,
+                modifier = Modifier.size(20.dp)
               )
             },
             trailingIcon = {
@@ -269,11 +326,13 @@ fun LoginScreen(
                 Icon(
                   imageVector = if (isPasswordVisible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
                   contentDescription = if (isPasswordVisible) "Hide password" else "Show password",
-                  tint = GoldPrimary
+                  tint = TextSecondaryLight,
+                  modifier = Modifier.size(20.dp)
                 )
               }
             },
             singleLine = true,
+            shape = RoundedCornerShape(14.dp),
             visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(
               keyboardType = KeyboardType.Password,
@@ -282,111 +341,138 @@ fun LoginScreen(
             keyboardActions = KeyboardActions(
               onDone = { handleLogin() }
             ),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = GoldPrimary,
-              unfocusedBorderColor = Color.DarkGray,
-              focusedLabelColor = GoldPrimary,
-              unfocusedLabelColor = TextSecondaryDark,
-              focusedTextColor = Color.White,
-              unfocusedTextColor = Color.White,
-              cursorColor = GoldPrimary
-            ),
+            colors = fieldColors,
             modifier = Modifier
               .fillMaxWidth()
+              .connectAutofill(
+                autofillTypes = listOf(AutofillType.Password),
+                onFill = { filled ->
+                  password = filled
+                  clientError = null
+                }
+              )
               .testTag("login_password_input")
           )
+        }
 
-          // Forgot Password Link
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
+        // Forgot Password Link
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+          horizontalArrangement = Arrangement.End
+        ) {
+          Box(
+            modifier = Modifier
+              .defaultMinSize(minHeight = 48.dp)
+              .clickable { viewModel.startForgotPasswordFlow(email.trim()) }
+              .padding(horizontal = 4.dp, vertical = 10.dp)
+              .testTag("login_forgot_password_button"),
+            contentAlignment = Alignment.CenterEnd
           ) {
             Text(
               text = "Forgot Password?",
-              color = GoldPrimary,
+              color = GoldDark,
               fontSize = 13.sp,
-              fontWeight = FontWeight.Medium,
-              modifier = Modifier
-                .clickable {
-                  viewModel.startForgotPasswordFlow(email.trim())
-                }
-                .testTag("login_forgot_password_button")
+              fontWeight = FontWeight.SemiBold
             )
           }
+        }
 
-          // Login Button: "Login"
-          Button(
-            onClick = { handleLogin() },
-            enabled = !authLoading,
-            colors = ButtonDefaults.buttonColors(
-              containerColor = GoldPrimary,
-              contentColor = BlackMain,
-              disabledContainerColor = GoldPrimary.copy(alpha = 0.5f)
-            ),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(50.dp)
-              .testTag("login_submit_button")
-          ) {
-            if (authLoading) {
-              CircularProgressIndicator(
-                color = BlackMain,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(22.dp)
-              )
-            } else {
-              Text(
-                text = "Login",
-                fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
-                letterSpacing = 0.5.sp
-              )
-            }
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Primary Login CTA
+        Button(
+          onClick = { handleLogin() },
+          enabled = !authLoading,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = GoldPrimary,
+            contentColor = PureBlack,
+            disabledContainerColor = GoldPrimary.copy(alpha = 0.55f),
+            disabledContentColor = PureBlack.copy(alpha = 0.65f)
+          ),
+          shape = RoundedCornerShape(14.dp),
+          elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = 2.dp,
+            pressedElevation = 0.dp
+          ),
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .testTag("login_submit_button")
+        ) {
+          if (authLoading) {
+            CircularProgressIndicator(
+              color = PureBlack,
+              strokeWidth = 2.dp,
+              modifier = Modifier.size(22.dp)
+            )
+          } else {
+            Text(
+              text = "Login",
+              fontWeight = FontWeight.Bold,
+              fontSize = 16.sp,
+              letterSpacing = 0.4.sp
+            )
           }
         }
-      }
 
-      Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
-      // Don't have an account? Create Account
-      Row(
-        modifier = Modifier.clickable { onNavigateToRegister() },
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        Text(
-          text = "Don't have an account? ",
-          color = TextSecondaryDark,
-          fontSize = 14.sp
+        HorizontalDivider(
+          color = LightDivider,
+          thickness = 1.dp,
+          modifier = Modifier.fillMaxWidth()
         )
-        Text(
-          text = "Create Account",
-          color = GoldPrimary,
-          fontSize = 14.sp,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier.testTag("login_to_register_button")
-        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Create Account Link
+        Row(
+          modifier = Modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clickable { onNavigateToRegister() }
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("login_to_register_button"),
+          horizontalArrangement = Arrangement.Center,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text(
+            text = "Don't have an account? ",
+            color = TextSecondaryLight,
+            fontSize = 14.sp
+          )
+          Text(
+            text = "Create Account",
+            color = GoldDark,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold
+          )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        // Continue as Guest
+        TextButton(
+          onClick = {
+            viewModel.continueAsGuest()
+            onContinueAsGuest()
+          },
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .testTag("login_guest_button")
+        ) {
+          Text(
+            text = "Continue as Guest",
+            color = TextSecondaryLight,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium
+          )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
       }
-
-      Spacer(modifier = Modifier.height(14.dp))
-
-      // Guest access option
-      TextButton(
-        onClick = {
-          viewModel.continueAsGuest()
-          onContinueAsGuest()
-        },
-        modifier = Modifier.testTag("login_guest_button")
-      ) {
-        Text(
-          text = "Continue as Guest",
-          color = TextSecondaryDark,
-          fontSize = 13.sp
-        )
-      }
-
-      Spacer(modifier = Modifier.height(16.dp))
     }
   }
 }

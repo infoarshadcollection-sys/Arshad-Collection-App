@@ -16,7 +16,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Persists authenticated Admin and Customer login sessions separately with cryptographic
+ * Persists authenticated Customer login sessions with cryptographic
  * HMAC-SHA256 integrity verification and synchronous disk commits so sessions survive
  * app close and device restarts until the user explicitly taps Sign Out.
  */
@@ -26,8 +26,6 @@ class AuthSessionManager(context: Context) {
 
   private val authIndexPrefs: SharedPreferences =
     appContext.getSharedPreferences(AUTH_INDEX_PREFS, Context.MODE_PRIVATE)
-  private val adminSessionPrefs: SharedPreferences =
-    appContext.getSharedPreferences(ADMIN_SESSION_PREFS, Context.MODE_PRIVATE)
   private val customerSessionPrefs: SharedPreferences =
     appContext.getSharedPreferences(CUSTOMER_SESSION_PREFS, Context.MODE_PRIVATE)
   private val cryptoFallbackPrefs: SharedPreferences =
@@ -41,7 +39,6 @@ class AuthSessionManager(context: Context) {
 
   companion object {
     const val AUTH_INDEX_PREFS = "arshad_auth_prefs"
-    const val ADMIN_SESSION_PREFS = "arshad_admin_session_prefs"
     const val CUSTOMER_SESSION_PREFS = "arshad_customer_session_prefs"
     private const val CRYPTO_FALLBACK_PREFS = "arshad_session_crypto_prefs"
 
@@ -64,26 +61,15 @@ class AuthSessionManager(context: Context) {
     private const val KEY_CREATED_AT = "created_at"
     private const val KEY_LOGGED_IN_AT = "logged_in_at"
     private const val KEY_SIGNATURE = "hmac_signature"
-
-    fun isAllowlistedAdminEmail(email: String): Boolean {
-      val clean = email.trim().lowercase()
-      return clean == "info@arshadcollection.store" || clean == "info.arshadcollection@gmail.com"
-    }
   }
 
   /**
-   * Saves the authenticated user's session synchronously (commit) into the role-isolated
-   * Admin or Customer session store. Returns the generated session token.
+   * Saves the authenticated customer's session synchronously (commit) into the
+   * Customer session store. Returns the generated session token.
    */
   fun saveSession(user: User): String {
     val cleanEmail = user.email.trim().lowercase()
-    val effectiveRole = if (
-      user.role.equals("admin", ignoreCase = true) && isAllowlistedAdminEmail(cleanEmail)
-    ) {
-      "admin"
-    } else {
-      "customer"
-    }
+    val effectiveRole = "customer"
 
     val tokenBytes = ByteArray(32)
     SecureRandom().nextBytes(tokenBytes)
@@ -98,8 +84,7 @@ class AuthSessionManager(context: Context) {
     )
     val signature = computeHmac(payload)
 
-    val targetPrefs = prefsForRole(effectiveRole)
-    targetPrefs.edit()
+    customerSessionPrefs.edit()
       .putString(KEY_UID, user.uid)
       .putString(KEY_EMAIL, cleanEmail)
       .putString(KEY_USERNAME, user.username)
@@ -123,14 +108,11 @@ class AuthSessionManager(context: Context) {
   }
 
   /**
-   * Restores the active authenticated session (Admin or Customer) from its isolated store.
+   * Restores the active authenticated Customer session.
    * Sessions do not auto-expire on app close or device reboot; only explicit logout clears them.
    */
   fun restoreActiveSession(): RestoredSession? {
     val activeRole = authIndexPrefs.getString(KEY_ACTIVE_ROLE, null)?.trim()?.lowercase()
-    if (activeRole == "admin") {
-      return readVerifiedSession(adminSessionPrefs, expectedRole = "admin")
-    }
     if (activeRole == "customer") {
       return readVerifiedSession(customerSessionPrefs, expectedRole = "customer")
     }
@@ -138,14 +120,7 @@ class AuthSessionManager(context: Context) {
   }
 
   /**
-   * Returns a verified Admin session if stored and valid, strictly isolated from Customer state.
-   */
-  fun restoreAdminSession(): RestoredSession? {
-    return readVerifiedSession(adminSessionPrefs, expectedRole = "admin")
-  }
-
-  /**
-   * Returns a verified Customer session if stored and valid, strictly isolated from Admin state.
+   * Returns a verified Customer session if stored and valid.
    */
   fun restoreCustomerSession(): RestoredSession? {
     return readVerifiedSession(customerSessionPrefs, expectedRole = "customer")
@@ -163,15 +138,7 @@ class AuthSessionManager(context: Context) {
    * Clears ONLY on explicit user Logout action.
    */
   fun clearActiveSession() {
-    val activeRole = authIndexPrefs.getString(KEY_ACTIVE_ROLE, null)?.trim()?.lowercase()
-    when (activeRole) {
-      "admin" -> adminSessionPrefs.edit().clear().commit()
-      "customer" -> customerSessionPrefs.edit().clear().commit()
-      else -> {
-        adminSessionPrefs.edit().clear().commit()
-        customerSessionPrefs.edit().clear().commit()
-      }
-    }
+    customerSessionPrefs.edit().clear().commit()
 
     authIndexPrefs.edit()
       .remove(KEY_ACTIVE_ROLE)
@@ -179,18 +146,6 @@ class AuthSessionManager(context: Context) {
       .remove(KEY_LEGACY_TOKEN)
       .remove(KEY_LEGACY_EXPIRES)
       .commit()
-  }
-
-  fun clearAdminSession() {
-    adminSessionPrefs.edit().clear().commit()
-    if (authIndexPrefs.getString(KEY_ACTIVE_ROLE, null).equals("admin", ignoreCase = true)) {
-      authIndexPrefs.edit()
-        .remove(KEY_ACTIVE_ROLE)
-        .remove(KEY_ACTIVE_UID)
-        .remove(KEY_LEGACY_TOKEN)
-        .remove(KEY_LEGACY_EXPIRES)
-        .commit()
-    }
   }
 
   fun clearCustomerSession() {
@@ -203,10 +158,6 @@ class AuthSessionManager(context: Context) {
         .remove(KEY_LEGACY_EXPIRES)
         .commit()
     }
-  }
-
-  private fun prefsForRole(role: String): SharedPreferences {
-    return if (role == "admin") adminSessionPrefs else customerSessionPrefs
   }
 
   private fun readVerifiedSession(
@@ -226,9 +177,6 @@ class AuthSessionManager(context: Context) {
       return null
     }
     if (role != expectedRole) {
-      return null
-    }
-    if (expectedRole == "admin" && !isAllowlistedAdminEmail(email)) {
       return null
     }
 

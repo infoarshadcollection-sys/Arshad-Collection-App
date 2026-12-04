@@ -73,7 +73,7 @@ fun OnboardingScreen(
   Box(
     modifier = Modifier
       .fillMaxSize()
-      .background(BlackMain)
+      .background(PureWhite)
   ) {
     Column(
       modifier = Modifier
@@ -99,7 +99,7 @@ fun OnboardingScreen(
             text = "ARSHAD COLLECTION™",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = GoldPrimary,
+            color = GoldDark,
             letterSpacing = 1.sp
           )
         }
@@ -108,7 +108,7 @@ fun OnboardingScreen(
           TextButton(onClick = onFinishOnboarding) {
             Text(
               text = "Skip",
-              color = TextSecondaryDark,
+              color = TextSecondaryLight,
               style = MaterialTheme.typography.bodyMedium
             )
           }
@@ -146,7 +146,7 @@ fun OnboardingScreen(
                 .clip(CircleShape)
                 .background(
                   Brush.radialGradient(
-                    listOf(BlackSurfaceVariant, BlackMain)
+                    listOf(LightGoldTint, PureWhite)
                   )
                 )
                 .border(1.5.dp, GoldPrimary, CircleShape),
@@ -164,13 +164,13 @@ fun OnboardingScreen(
           Spacer(modifier = Modifier.height(28.dp))
 
           Surface(
-            color = GoldPrimary.copy(alpha = 0.12f),
+            color = LightGoldTint,
             shape = RoundedCornerShape(20.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.3f))
+            border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f))
           ) {
             Text(
               text = page.badge,
-              color = GoldPrimary,
+              color = GoldDark,
               fontSize = 11.sp,
               fontWeight = FontWeight.Bold,
               letterSpacing = 1.sp,
@@ -185,7 +185,7 @@ fun OnboardingScreen(
             style = MaterialTheme.typography.displaySmall,
             fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = PureBlack,
             textAlign = TextAlign.Center
           )
 
@@ -194,7 +194,7 @@ fun OnboardingScreen(
           Text(
             text = page.subtitle,
             style = MaterialTheme.typography.bodyLarge,
-            color = TextSecondaryDark,
+            color = TextSecondaryLight,
             textAlign = TextAlign.Center,
             lineHeight = 22.sp,
             modifier = Modifier.padding(horizontal = 12.dp)
@@ -220,7 +220,7 @@ fun OnboardingScreen(
                 .width(if (isSelected) 24.dp else 8.dp)
                 .height(8.dp)
                 .clip(RoundedCornerShape(4.dp))
-                .background(if (isSelected) GoldPrimary else BlackCardBorder)
+                .background(if (isSelected) GoldPrimary else LightCardBorder)
             )
           }
         }
@@ -242,7 +242,7 @@ fun OnboardingScreen(
           shape = RoundedCornerShape(12.dp),
           colors = ButtonDefaults.buttonColors(
             containerColor = GoldPrimary,
-            contentColor = BlackMain
+            contentColor = PureBlack
           )
         ) {
           Text(

@@ -12,3 +12,6 @@ verify_jwt = false
 
 [functions.firebase-auth-bridge]
 verify_jwt = false
+
+[functions.website-app-sync]
+verify_jwt = false

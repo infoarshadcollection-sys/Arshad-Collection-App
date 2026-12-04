@@ -1,23 +1,45 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
+private val LightColorScheme = lightColorScheme(
+  primary = GoldPrimary,
+  onPrimary = PureBlack,
+  primaryContainer = GoldLight,
+  onPrimaryContainer = PureBlack,
+  secondary = GoldDark,
+  onSecondary = PureWhite,
+  secondaryContainer = LightSurfaceVariant,
+  onSecondaryContainer = PureBlack,
+  tertiary = GoldWarm,
+  onTertiary = PureBlack,
+  background = PureWhite,
+  onBackground = PureBlack,
+  surface = PureWhite,
+  onSurface = PureBlack,
+  surfaceVariant = LightSurfaceVariant,
+  onSurfaceVariant = TextSecondaryLight,
+  outline = LightCardBorder,
+  outlineVariant = LightDivider,
+  error = RedDiscount,
+  onError = Color.White
+)
+
 private val DarkColorScheme = darkColorScheme(
   primary = GoldPrimary,
-  onPrimary = BlackMain,
+  onPrimary = PureBlack,
   primaryContainer = GoldDark,
   onPrimaryContainer = GoldLight,
   secondary = GoldWarm,
-  onSecondary = BlackMain,
+  onSecondary = PureBlack,
   secondaryContainer = BlackSurfaceVariant,
   onSecondaryContainer = GoldLight,
   tertiary = GoldLight,
-  onTertiary = BlackMain,
+  onTertiary = PureBlack,
   background = BlackMain,
   onBackground = TextPrimaryDark,
   surface = BlackSurface,
@@ -30,32 +52,9 @@ private val DarkColorScheme = darkColorScheme(
   onError = Color.White
 )
 
-private val LightColorScheme = lightColorScheme(
-  primary = GoldVariant,
-  onPrimary = Color.White,
-  primaryContainer = GoldLight,
-  onPrimaryContainer = BlackMain,
-  secondary = GoldDark,
-  onSecondary = Color.White,
-  secondaryContainer = LightSurfaceVariant,
-  onSecondaryContainer = TextPrimaryLight,
-  tertiary = GoldPrimary,
-  onTertiary = Color.White,
-  background = LightCanvas,
-  onBackground = TextPrimaryLight,
-  surface = LightSurface,
-  onSurface = TextPrimaryLight,
-  surfaceVariant = LightSurfaceVariant,
-  onSurfaceVariant = TextSecondaryLight,
-  outline = LightCardBorder,
-  outlineVariant = LightCardBorder,
-  error = RedDiscount,
-  onError = Color.White
-)
-
 @Composable
 fun ArshadCollectionTheme(
-  darkTheme: Boolean = true, // Default to luxury dark mode
+  darkTheme: Boolean = false,
   content: @Composable () -> Unit
 ) {
   val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme

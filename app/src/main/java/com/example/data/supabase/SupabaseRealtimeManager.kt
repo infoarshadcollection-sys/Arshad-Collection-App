@@ -28,6 +28,11 @@ interface SupabaseRealtimeListener {
   fun onAccountDeletionChanged() {}
   fun onReviewChanged() {}
   fun onCustomerProfileChanged() {}
+  fun onCourierChanged() {}
+  fun onCartChanged() {}
+  fun onWishlistChanged() {}
+  fun onSavedAddressChanged() {}
+  fun onProductAlertChanged() {}
   fun onConnectionChanged(isConnected: Boolean)
 }
 
@@ -246,20 +251,50 @@ class SupabaseRealtimeManager(
     }
     ws.send(notificationsJoinMsg.toString())
 
+    val bannersTable = client.schemaInfo.detectedBannersTable.ifBlank { "banners" }
+    val flashSalesTable = client.schemaInfo.detectedFlashSalesTable.ifBlank { "flash_sales" }
+    val couponsTable = client.schemaInfo.detectedCouponsTable.ifBlank { "coupons" }
+    val settingsTable = client.schemaInfo.detectedSettingsTable.ifBlank { "store_settings" }
+
     _channelStatuses.value = linkedMapOf(
       productsTable to "JOINING",
       categoriesTable to "JOINING",
+      bannersTable to "JOINING",
+      flashSalesTable to "JOINING",
+      couponsTable to "JOINING",
+      settingsTable to "JOINING",
+      "couriers" to "JOINING",
       "orders" to "JOINING",
       "notifications" to "JOINING",
+      "return_exchange_requests" to "JOINING",
+      "account_deletion_requests" to "JOINING",
       "product_reviews" to "JOINING",
-      "customer_profiles" to "JOINING"
+      "customer_profiles" to "JOINING",
+      "cart_items" to "JOINING",
+      "wishlist_items" to "JOINING",
+      "saved_addresses" to "JOINING",
+      "product_alerts" to "JOINING"
     )
 
-    // Join shared Website-to-Android channels only (Android-only modules live on Firebase Firestore)
-    ws.send(buildJoinMessage("product_reviews", "*"))
-    ws.send(buildJoinMessage("customer_profiles", "*"))
+    listOf(
+      bannersTable,
+      flashSalesTable,
+      couponsTable,
+      settingsTable,
+      "couriers",
+      "return_exchange_requests",
+      "account_deletion_requests",
+      "product_reviews",
+      "customer_profiles",
+      "cart_items",
+      "wishlist_items",
+      "saved_addresses",
+      "product_alerts"
+    ).distinct().forEach { tbl ->
+      ws.send(buildJoinMessage(tbl, "*"))
+    }
 
-    Log.d(TAG, "Sent join subscriptions for Website-synced Supabase tables: '$productsTable', '$categoriesTable', 'orders', 'notifications', 'product_reviews', 'customer_profiles'")
+    Log.d(TAG, "Sent join subscriptions for Supabase tables including catalog, orders, store config, and user sync channels")
   }
 
   private fun buildJoinMessage(table: String, eventFilter: String = "*"): String {
@@ -398,6 +433,26 @@ class SupabaseRealtimeManager(
           }
           "customer_profiles" -> {
             listener?.onCustomerProfileChanged()
+            return
+          }
+          "couriers" -> {
+            listener?.onCourierChanged()
+            return
+          }
+          "cart_items" -> {
+            listener?.onCartChanged()
+            return
+          }
+          "wishlist_items" -> {
+            listener?.onWishlistChanged()
+            return
+          }
+          "saved_addresses" -> {
+            listener?.onSavedAddressChanged()
+            return
+          }
+          "product_alerts" -> {
+            listener?.onProductAlertChanged()
             return
           }
           "orders" -> {

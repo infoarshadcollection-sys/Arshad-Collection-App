@@ -20,8 +20,8 @@ data class Product(
   val sizes: List<String> = emptyList(),
   val colors: List<String> = emptyList(),
   val tags: List<String> = emptyList(),
-  val rating: Float = 4.8f,
-  val reviewCount: Int = 12,
+  val rating: Float = 0f,
+  val reviewCount: Int = 0,
   val isFeatured: Boolean = false,
   val isBestSeller: Boolean = false,
   val isNewArrival: Boolean = false,
@@ -206,7 +206,8 @@ data class Review(
   val reviewText: String,
   val isVerifiedPurchase: Boolean = true,
   val createdAt: Long = System.currentTimeMillis(),
-  val isApproved: Boolean = true
+  val isApproved: Boolean = true,
+  val productSupabaseId: String = ""
 )
 
 enum class DiscountType {
@@ -398,10 +399,10 @@ data class ProductAlert(
 
 data class LoyaltyAccount(
   val userUid: String = "",
-  val pointsBalance: Int = 150,
+  val pointsBalance: Int = 0,
   val referralCode: String = "",
-  val totalSavedPkr: Double = 350.0,
-  val referralCount: Int = 2
+  val totalSavedPkr: Double = 0.0,
+  val referralCount: Int = 0
 )
 
 data class CustomerProfileSummary(

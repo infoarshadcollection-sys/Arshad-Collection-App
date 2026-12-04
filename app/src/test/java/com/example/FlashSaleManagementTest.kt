@@ -13,15 +13,12 @@ import com.example.data.local.ArshadDatabase
 import com.example.data.local.FlashSaleEntity
 import com.example.data.local.ProductEntity
 import com.example.data.model.CartItem
-import com.example.data.model.Category
 import com.example.data.model.FlashSale
 import com.example.data.model.FlashSaleCalculator
 import com.example.data.model.FlashSaleItem
 import com.example.data.model.FlashSaleStatus
 import com.example.data.model.Product
-import com.example.data.model.User
 import com.example.data.repository.ArshadRepository
-import com.example.ui.components.AdminFlashSalesView
 import com.example.ui.screens.FlashSaleScreen
 import com.example.ui.theme.ArshadCollectionTheme
 import com.example.ui.viewmodel.ShopViewModel
@@ -51,20 +48,6 @@ class FlashSaleManagementTest {
 
   private lateinit var db: ArshadDatabase
   private lateinit var repository: ArshadRepository
-
-  private val adminUser = User(
-    uid = "admin_1",
-    username = "Store Admin",
-    email = "admin@arshadcollection.store",
-    role = "admin"
-  )
-
-  private val customerUser = User(
-    uid = "cust_1",
-    username = "Bilal",
-    email = "bilal@example.com",
-    role = "customer"
-  )
 
   private fun sampleProduct(
     id: Long,
@@ -214,7 +197,7 @@ class FlashSaleManagementTest {
   }
 
   @Test
-  fun repository_enforcesAdminRole_persistsCrud_andAppliesLiveFlashSalePriceInOrders() = runBlocking {
+  fun repository_appliesSyncedFlashSalePriceInCatalogAndOrdersAndRevertsWhenDisabledOrDeleted() = runBlocking {
     val prod = ProductEntity(
       id = 10L,
       supabaseId = "10",
@@ -232,33 +215,28 @@ class FlashSaleManagementTest {
     db.productDao().insertProduct(prod)
 
     val now = System.currentTimeMillis()
-    val candidate = FlashSale(
-      title = "VIP Flash Deal",
-      startTimeMs = now - 60_000L,
-      endTimeMs = now + 3_600_000L,
-      isManuallyActive = true,
-      items = listOf(
-        FlashSaleItem(
-          productId = 10L,
-          productSupabaseId = "10",
-          productName = "Designer Sherwani",
-          originalPrice = 10000.0,
-          discountPercent = 30,
-          salePrice = 7000.0
-        )
+    val items = listOf(
+      FlashSaleItem(
+        productId = 10L,
+        productSupabaseId = "10",
+        productName = "Designer Sherwani",
+        originalPrice = 10000.0,
+        discountPercent = 30,
+        salePrice = 7000.0
       )
     )
-
-    // Non-admin must be rejected
-    val unauth = repository.saveFlashSale(candidate, customerUser)
-    assertTrue(unauth.isFailure)
-    assertTrue(unauth.exceptionOrNull() is SecurityException)
-
-    // Admin can save
-    val savedRes = repository.saveFlashSale(candidate, adminUser)
-    assertTrue(savedRes.isSuccess)
-    val savedSale = savedRes.getOrThrow()
-    assertTrue(savedSale.id > 0L)
+    val savedId = db.flashSaleDao().insertFlashSale(
+      FlashSaleEntity(
+        remoteId = "fs-vip-10",
+        title = "VIP Flash Deal",
+        startTimeMs = now - 60_000L,
+        endTimeMs = now + 3_600_000L,
+        isManuallyActive = true,
+        itemsJson = FlashSaleCalculator.itemsToJson(items)
+      )
+    )
+    assertTrue(savedId > 0L)
+    repository.refreshActiveFlashSaleWindow(now)
 
     // Active product stream immediately reflects Flash Sale price
     val liveProducts = repository.allActiveProducts.first()
@@ -282,114 +260,14 @@ class FlashSaleManagementTest {
     assertTrue(orderResult.isSuccess)
     assertEquals(7000.0, orderResult.getOrThrow().subtotal, 0.01)
 
-    // Manually deactivating reverts product price to 10000 PKR
-    repository.toggleFlashSaleActive(savedSale, false, adminUser)
+    // Deactivating Flash Sale reverts product price to 10000 PKR
+    db.flashSaleDao().updateManualActive(savedId, false)
     val revertedProducts = repository.allActiveProducts.first()
     assertNull(revertedProducts.first { it.id == 10L }.salePrice)
 
     // Deleting removes Flash Sale cleanly
-    repository.deleteFlashSale(savedSale, adminUser)
+    db.flashSaleDao().deleteFlashSaleById(savedId)
     assertEquals(0, repository.allFlashSales.first().size)
-  }
-
-  @Test
-  fun adminFlashSalesView_filtersCampaigns_togglesActive_andCreatesNewFlashSaleViaDialog() {
-    val now = System.currentTimeMillis()
-    val activeSale = FlashSale(
-      id = 1L,
-      title = "Live Midnight Drop",
-      startTimeMs = now - 60_000L,
-      endTimeMs = now + 3_600_000L,
-      isManuallyActive = true,
-      items = listOf(FlashSaleItem(productId = 1L, productName = "Product One", originalPrice = 2000.0, discountPercent = 25, salePrice = 1500.0))
-    )
-    val upcomingSale = FlashSale(
-      id = 2L,
-      title = "Friday Mega Drop",
-      startTimeMs = now + 7_200_000L,
-      endTimeMs = now + 14_400_000L,
-      isManuallyActive = true,
-      items = listOf(FlashSaleItem(productId = 2L, productName = "Product Two", originalPrice = 4000.0, discountPercent = 15, salePrice = 3400.0))
-    )
-    val expiredSale = FlashSale(
-      id = 3L,
-      title = "Past Clearance",
-      startTimeMs = now - 10_000_000L,
-      endTimeMs = now - 5_000_000L,
-      isManuallyActive = true,
-      items = listOf(FlashSaleItem(productId = 1L, productName = "Product One", originalPrice = 2000.0, discountPercent = 10, salePrice = 1800.0))
-    )
-
-    val catalog = listOf(
-      sampleProduct(id = 1L, name = "Luxury Mens Shalwar Kameez", price = 5000.0),
-      sampleProduct(id = 2L, name = "Embroidered Lawn Suit", price = 4000.0)
-    )
-    val categories = listOf(Category(id = "men", name = "Men's Wear", slug = "men", imageResName = ""))
-
-    var toggledPair: Pair<Long, Boolean>? = null
-    var savedNewSale: FlashSale? = null
-
-    composeTestRule.setContent {
-      ArshadCollectionTheme {
-        AdminFlashSalesView(
-          flashSales = listOf(activeSale, upcomingSale, expiredSale),
-          allProducts = catalog,
-          allCategories = categories,
-          nowMs = now,
-          onSaveFlashSale = { sale, onOk, _ ->
-            savedNewSale = sale
-            onOk()
-          },
-          onToggleActive = { sale, active -> toggledPair = sale.id to active },
-          onDeleteFlashSale = {}
-        )
-      }
-    }
-
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Live Midnight Drop").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Friday Mega Drop").assertIsDisplayed()
-
-    // Expired Flash Sale card must never expose an Active toggle switch
-    composeTestRule.onNodeWithTag("admin_flash_sale_toggle_3").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("admin_flash_sale_expired_badge_3").assertExists()
-
-    // Filter to Upcoming only
-    composeTestRule.onNodeWithTag("admin_flash_sale_filter_upcoming").performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithText("Friday Mega Drop").assertIsDisplayed()
-
-    // Back to All and toggle active switch on active card
-    composeTestRule.onNodeWithTag("admin_flash_sale_filter_all").performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("admin_flash_sale_toggle_1").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("admin_flash_sale_toggle_1").performClick()
-    composeTestRule.waitForIdle()
-    assertEquals(1L to false, toggledPair)
-
-    // Create new Flash Sale via dialog + pick catalog product + set 40% discount
-    composeTestRule.onNodeWithTag("admin_flash_sales_create_button").performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("flash_sale_title_input").performTextReplacement("Winter Flash Deal")
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("flash_sale_pick_products_button").performClick()
-    composeTestRule.waitForIdle()
-
-    composeTestRule.onNodeWithTag("catalog_picker_row_1").performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("catalog_picker_confirm_button").performClick()
-    composeTestRule.waitForIdle()
-
-    composeTestRule.onNodeWithTag("flash_sale_discount_input_1").performTextReplacement("40")
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("flash_sale_save_button").performClick()
-    composeTestRule.waitForIdle()
-
-    assertTrue("New Flash Sale should be saved", savedNewSale != null)
-    assertEquals("Winter Flash Deal", savedNewSale!!.title)
-    assertEquals(1, savedNewSale!!.items.size)
-    assertEquals(40, savedNewSale!!.items[0].discountPercent)
-    assertEquals(3000.0, savedNewSale!!.items[0].salePrice, 0.01)
   }
 
   @Test
@@ -421,26 +299,5 @@ class FlashSaleManagementTest {
     if (!hasGrid) {
       composeTestRule.onNodeWithText("No Active Flash Sale Right Now").assertIsDisplayed()
     }
-  }
-
-  @Test
-  fun adminSupabaseView_displaysSelfHealingEngineWithoutManualSqlButtons() {
-    val app = ApplicationProvider.getApplicationContext<Application>()
-    val viewModel = ShopViewModel(app)
-
-    composeTestRule.setContent {
-      ArshadCollectionTheme {
-        com.example.ui.screens.AdminSupabaseView(viewModel = viewModel)
-      }
-    }
-
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("auto_heal_sync_button").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("verify_supabase_schema_button").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Self-Healing & Auto-Migration").assertIsDisplayed()
-    composeTestRule.onNodeWithText("Copy SQL Migration").assertDoesNotExist()
-    composeTestRule.onNodeWithText("Copy SQL").assertDoesNotExist()
-    composeTestRule.onNodeWithText("View SQL").assertDoesNotExist()
-    composeTestRule.onNodeWithTag("view_sql_migration_button").assertDoesNotExist()
   }
 }

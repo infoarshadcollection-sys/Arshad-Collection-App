@@ -53,6 +53,9 @@ interface ProductDao {
   @Query("UPDATE products SET stock = :newStock WHERE id = :id")
   suspend fun updateStock(id: Long, newStock: Int)
 
+  @Query("UPDATE products SET rating = :rating, reviewCount = :reviewCount WHERE id = :id")
+  suspend fun updateRatingAndReviewCount(id: Long, rating: Float, reviewCount: Int)
+
   @Delete
   suspend fun deleteProduct(product: ProductEntity)
 
@@ -141,6 +144,12 @@ interface CartDao {
   @Query("SELECT * FROM cart_items ORDER BY addedAt DESC")
   fun getCartItems(): Flow<List<CartItemEntity>>
 
+  @Query("SELECT * FROM cart_items ORDER BY addedAt DESC")
+  suspend fun getCartItemsSync(): List<CartItemEntity>
+
+  @Query("SELECT * FROM cart_items WHERE id = :id LIMIT 1")
+  suspend fun getCartItemById(id: Long): CartItemEntity?
+
   @Query("SELECT * FROM cart_items WHERE productId = :productId AND selectedSize = :size AND selectedColor = :color LIMIT 1")
   suspend fun findCartItem(productId: Long, size: String, color: String): CartItemEntity?
 
@@ -164,6 +173,9 @@ interface CartDao {
 interface WishlistDao {
   @Query("SELECT * FROM wishlist_items ORDER BY addedAt DESC")
   fun getWishlistItems(): Flow<List<WishlistItemEntity>>
+
+  @Query("SELECT * FROM wishlist_items ORDER BY addedAt DESC")
+  suspend fun getWishlistItemsSync(): List<WishlistItemEntity>
 
   @Query("SELECT EXISTS(SELECT 1 FROM wishlist_items WHERE productId = :productId)")
   fun isProductInWishlist(productId: Long): Flow<Boolean>
@@ -280,6 +292,12 @@ interface CourierDao {
 interface ReviewDao {
   @Query("SELECT * FROM reviews WHERE productId = :productId AND isApproved = 1 ORDER BY createdAt DESC")
   fun getReviewsForProduct(productId: Long): Flow<List<ReviewEntity>>
+
+  @Query("SELECT * FROM reviews WHERE productId = :productId AND isApproved = 1 ORDER BY createdAt DESC")
+  suspend fun getReviewsForProductSync(productId: Long): List<ReviewEntity>
+
+  @Query("SELECT * FROM reviews WHERE isApproved = 1 ORDER BY createdAt DESC")
+  fun getAllApprovedReviewsFlow(): Flow<List<ReviewEntity>>
 
   @Query("SELECT * FROM reviews ORDER BY createdAt DESC")
   fun getAllReviewsAdmin(): Flow<List<ReviewEntity>>
@@ -685,6 +703,9 @@ interface SavedAddressDao {
 interface ProductAlertDao {
   @Query("SELECT * FROM product_alerts WHERE userUid = :userUid ORDER BY createdAt DESC")
   fun getAlertsForUser(userUid: String): Flow<List<ProductAlertEntity>>
+
+  @Query("SELECT * FROM product_alerts WHERE userUid = :userUid ORDER BY createdAt DESC")
+  suspend fun getAlertsForUserSync(userUid: String): List<ProductAlertEntity>
 
   @Query("SELECT * FROM product_alerts ORDER BY createdAt DESC")
   fun getAllAlerts(): Flow<List<ProductAlertEntity>>

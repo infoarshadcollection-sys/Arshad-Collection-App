@@ -76,18 +76,6 @@ class FirestoreOperationsDataSource(
       ?: throw IllegalStateException("Firebase Firestore ($databaseId) is not initialized.")
   }
 
-  private suspend fun ensureAdminWriteSession(): Result<Unit> {
-    val authRes = authBridge.ensureAuthenticated()
-    if (authRes.isFailure) {
-      return Result.failure(authRes.exceptionOrNull() ?: SecurityException("Firebase authorization required."))
-    }
-    val session = authRes.getOrThrow()
-    if (!session.isAdmin) {
-      return Result.failure(SecurityException("Unauthorized: Verified Admin privileges required in Firebase."))
-    }
-    return Result.success(Unit)
-  }
-
   // --- Realtime Snapshot Listeners ---
 
   override fun observeFlashSales(): Flow<List<FlashSale>> {
@@ -164,36 +152,6 @@ class FirestoreOperationsDataSource(
     }
   }
 
-  override fun observeCouponsAdmin(isAdmin: Boolean): Flow<List<Coupon>> {
-    if (!isAdmin) return emptyFlow()
-    val db = firestore ?: return emptyFlow()
-    val path = FirebaseCollections.COUPONS
-    return callbackFlow {
-      val reg = db.collection(path)
-        .orderBy("code", Query.Direction.ASCENDING)
-        .addSnapshotListener { snapshot, error ->
-          if (error != null) {
-            FirebaseErrorHandler.handleFirestoreError(error, OperationType.LIST, path)
-            return@addSnapshotListener
-          }
-          val list = snapshot?.documents.orEmpty().mapNotNull { doc ->
-            FirebaseModelsMapper.couponFromSnapshot(doc)
-          }
-          _syncSnapshot.update {
-            it.copy(
-              connected = true,
-              databaseId = databaseId,
-              lastSyncMs = System.currentTimeMillis(),
-              couponsCount = list.size,
-              errorMessage = null
-            )
-          }
-          trySend(list)
-        }
-      awaitClose { reg.remove() }
-    }
-  }
-
   override fun observeAppSettings(): Flow<AppSettings?> {
     val db = firestore ?: return emptyFlow()
     val path = "${FirebaseCollections.APP_SETTINGS}/${FirebaseCollections.STORE_CONFIG_DOC_ID}"
@@ -220,16 +178,12 @@ class FirestoreOperationsDataSource(
     }
   }
 
-  override fun observeReturnRequests(userId: String, isAdmin: Boolean): Flow<List<ReturnExchangeRequest>> {
+  override fun observeReturnRequests(userId: String): Flow<List<ReturnExchangeRequest>> {
     val db = firestore ?: return emptyFlow()
     val cleanUid = userId.trim()
-    if (!isAdmin && cleanUid.isBlank()) return emptyFlow()
+    if (cleanUid.isBlank()) return emptyFlow()
     val path = FirebaseCollections.RETURN_EXCHANGE_REQUESTS
-    val query = if (isAdmin) {
-      db.collection(path)
-    } else {
-      db.collection(path).whereEqualTo("userId", cleanUid)
-    }
+    val query = db.collection(path).whereEqualTo("userId", cleanUid)
     return callbackFlow {
       val reg = query.addSnapshotListener { snapshot, error ->
         if (error != null) {
@@ -254,16 +208,12 @@ class FirestoreOperationsDataSource(
     }
   }
 
-  override fun observeAccountDeletionRequests(userId: String, isAdmin: Boolean): Flow<List<AccountDeletionRequest>> {
+  override fun observeAccountDeletionRequests(userId: String): Flow<List<AccountDeletionRequest>> {
     val db = firestore ?: return emptyFlow()
     val cleanUid = userId.trim()
-    if (!isAdmin && cleanUid.isBlank()) return emptyFlow()
+    if (cleanUid.isBlank()) return emptyFlow()
     val path = FirebaseCollections.ACCOUNT_DELETION_REQUESTS
-    val query = if (isAdmin) {
-      db.collection(path)
-    } else {
-      db.collection(path).whereEqualTo("userId", cleanUid)
-    }
+    val query = db.collection(path).whereEqualTo("userId", cleanUid)
     return callbackFlow {
       val reg = query.addSnapshotListener { snapshot, error ->
         if (error != null) {
@@ -288,160 +238,7 @@ class FirestoreOperationsDataSource(
     }
   }
 
-  // --- CRUD Mutations ---
-
-  override suspend fun upsertFlashSale(sale: FlashSale): Result<FlashSale> = withContext(Dispatchers.IO) {
-    val docId = sale.remoteId.ifBlank { UUID.randomUUID().toString() }
-    val path = "${FirebaseCollections.FLASH_SALES}/$docId"
-    try {
-      ensureAdminWriteSession().getOrThrow()
-      val db = requireDb()
-      val docRef = db.collection(FirebaseCollections.FLASH_SALES).document(docId)
-      val exists = docRef.get().awaitResult().exists()
-      if (exists) {
-        docRef.update(FirebaseModelsMapper.toFlashSaleUpdateMap(sale)).awaitResult()
-      } else {
-        docRef.set(FirebaseModelsMapper.toFlashSaleCreateMap(sale)).awaitResult()
-      }
-      val persisted = sale.copy(remoteId = docId, updatedAt = System.currentTimeMillis())
-      Result.success(persisted)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      FirebaseErrorHandler.handleFirestoreError(e, OperationType.WRITE, path)
-      Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to save flash sale in Firestore")))
-    }
-  }
-
-  override suspend fun toggleFlashSaleActive(remoteId: String, isActive: Boolean): Result<Unit> =
-    withContext(Dispatchers.IO) {
-      val path = "${FirebaseCollections.FLASH_SALES}/$remoteId"
-      try {
-        ensureAdminWriteSession().getOrThrow()
-        val db = requireDb()
-        db.collection(FirebaseCollections.FLASH_SALES)
-          .document(remoteId)
-          .update(FirebaseModelsMapper.toFlashSaleToggleMap(isActive))
-          .awaitResult()
-        Result.success(Unit)
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        FirebaseErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path)
-        Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to update flash sale state")))
-      }
-    }
-
-  override suspend fun deleteFlashSale(remoteId: String): Result<Unit> = withContext(Dispatchers.IO) {
-    val path = "${FirebaseCollections.FLASH_SALES}/$remoteId"
-    try {
-      ensureAdminWriteSession().getOrThrow()
-      val db = requireDb()
-      db.collection(FirebaseCollections.FLASH_SALES).document(remoteId).delete().awaitResult()
-      Result.success(Unit)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      FirebaseErrorHandler.handleFirestoreError(e, OperationType.DELETE, path)
-      Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to delete flash sale")))
-    }
-  }
-
-  override suspend fun upsertBanner(banner: HomeBanner): Result<HomeBanner> = withContext(Dispatchers.IO) {
-    val docId = banner.remoteId.ifBlank { UUID.randomUUID().toString() }
-    val path = "${FirebaseCollections.BANNERS}/$docId"
-    try {
-      ensureAdminWriteSession().getOrThrow()
-      val db = requireDb()
-      val docRef = db.collection(FirebaseCollections.BANNERS).document(docId)
-      val exists = docRef.get().awaitResult().exists()
-      if (exists) {
-        docRef.update(FirebaseModelsMapper.toBannerUpdateMap(banner)).awaitResult()
-      } else {
-        docRef.set(FirebaseModelsMapper.toBannerCreateMap(banner)).awaitResult()
-      }
-      Result.success(banner.copy(remoteId = docId, updatedAt = System.currentTimeMillis()))
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      FirebaseErrorHandler.handleFirestoreError(e, OperationType.WRITE, path)
-      Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to save banner in Firestore")))
-    }
-  }
-
-  override suspend fun deleteBanner(remoteId: String): Result<Unit> = withContext(Dispatchers.IO) {
-    val path = "${FirebaseCollections.BANNERS}/$remoteId"
-    try {
-      ensureAdminWriteSession().getOrThrow()
-      val db = requireDb()
-      db.collection(FirebaseCollections.BANNERS).document(remoteId).delete().awaitResult()
-      Result.success(Unit)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      FirebaseErrorHandler.handleFirestoreError(e, OperationType.DELETE, path)
-      Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to delete banner")))
-    }
-  }
-
-  override suspend fun upsertCoupon(coupon: Coupon): Result<Unit> = withContext(Dispatchers.IO) {
-    val code = FirebaseModelsMapper.normalizeCouponCode(coupon.code)
-    val path = "${FirebaseCollections.COUPONS}/$code"
-    try {
-      ensureAdminWriteSession().getOrThrow()
-      val db = requireDb()
-      val docRef = db.collection(FirebaseCollections.COUPONS).document(code)
-      val exists = docRef.get().awaitResult().exists()
-      val cleanCoupon = coupon.copy(code = code)
-      if (exists) {
-        docRef.update(FirebaseModelsMapper.toCouponUpdateMap(cleanCoupon)).awaitResult()
-      } else {
-        docRef.set(FirebaseModelsMapper.toCouponCreateMap(cleanCoupon)).awaitResult()
-      }
-      Result.success(Unit)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      FirebaseErrorHandler.handleFirestoreError(e, OperationType.WRITE, path)
-      Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to save coupon in Firestore")))
-    }
-  }
-
-  override suspend fun toggleCouponActive(code: String, isActive: Boolean): Result<Unit> =
-    withContext(Dispatchers.IO) {
-      val cleanCode = FirebaseModelsMapper.normalizeCouponCode(code)
-      val path = "${FirebaseCollections.COUPONS}/$cleanCode"
-      try {
-        ensureAdminWriteSession().getOrThrow()
-        val db = requireDb()
-        db.collection(FirebaseCollections.COUPONS)
-          .document(cleanCode)
-          .update(mapOf("isActive" to isActive, "updatedAt" to FieldValue.serverTimestamp()))
-          .awaitResult()
-        Result.success(Unit)
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        FirebaseErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path)
-        Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to update coupon status")))
-      }
-    }
-
-  override suspend fun deleteCoupon(code: String): Result<Unit> = withContext(Dispatchers.IO) {
-    val cleanCode = FirebaseModelsMapper.normalizeCouponCode(code)
-    val path = "${FirebaseCollections.COUPONS}/$cleanCode"
-    try {
-      ensureAdminWriteSession().getOrThrow()
-      val db = requireDb()
-      db.collection(FirebaseCollections.COUPONS).document(cleanCode).delete().awaitResult()
-      Result.success(Unit)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      FirebaseErrorHandler.handleFirestoreError(e, OperationType.DELETE, path)
-      Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to delete coupon")))
-    }
-  }
+  // --- Customer Queries & Mutations ---
 
   override suspend fun fetchActiveCouponByCode(code: String): Result<Coupon?> = withContext(Dispatchers.IO) {
     val cleanCode = FirebaseModelsMapper.normalizeCouponCode(code)
@@ -458,22 +255,6 @@ class FirestoreOperationsDataSource(
       Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to validate coupon")))
     }
   }
-
-  override suspend fun upsertAppSettings(settings: AppSettings): Result<AppSettings> =
-    withContext(Dispatchers.IO) {
-      val path = "${FirebaseCollections.APP_SETTINGS}/${FirebaseCollections.STORE_CONFIG_DOC_ID}"
-      try {
-        ensureAdminWriteSession().getOrThrow()
-        val db = requireDb()
-        db.document(path).set(FirebaseModelsMapper.toAppSettingsMap(settings)).awaitResult()
-        Result.success(settings.copy(updatedAt = System.currentTimeMillis()))
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        FirebaseErrorHandler.handleFirestoreError(e, OperationType.WRITE, path)
-        Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to sync store settings to Firestore")))
-      }
-    }
 
   override suspend fun createReturnRequest(req: ReturnExchangeRequest, userId: String): Result<String> =
     withContext(Dispatchers.IO) {
@@ -496,28 +277,6 @@ class FirestoreOperationsDataSource(
       }
     }
 
-  override suspend fun updateReturnRequestStatus(
-    remoteId: String,
-    status: String,
-    adminNotes: String
-  ): Result<Unit> = withContext(Dispatchers.IO) {
-    val path = "${FirebaseCollections.RETURN_EXCHANGE_REQUESTS}/$remoteId"
-    try {
-      ensureAdminWriteSession().getOrThrow()
-      val db = requireDb()
-      db.collection(FirebaseCollections.RETURN_EXCHANGE_REQUESTS)
-        .document(remoteId)
-        .update(FirebaseModelsMapper.toReturnStatusUpdateMap(status, adminNotes))
-        .awaitResult()
-      Result.success(Unit)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      FirebaseErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path)
-      Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to update return request status")))
-    }
-  }
-
   override suspend fun createAccountDeletionRequest(req: AccountDeletionRequest): Result<String> =
     withContext(Dispatchers.IO) {
       val docId = req.remoteId.ifBlank { UUID.randomUUID().toString() }
@@ -538,28 +297,6 @@ class FirestoreOperationsDataSource(
         Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to submit deletion request to Firestore")))
       }
     }
-
-  override suspend fun updateAccountDeletionStatus(
-    remoteId: String,
-    status: String,
-    adminNotes: String
-  ): Result<Unit> = withContext(Dispatchers.IO) {
-    val path = "${FirebaseCollections.ACCOUNT_DELETION_REQUESTS}/$remoteId"
-    try {
-      ensureAdminWriteSession().getOrThrow()
-      val db = requireDb()
-      db.collection(FirebaseCollections.ACCOUNT_DELETION_REQUESTS)
-        .document(remoteId)
-        .update(FirebaseModelsMapper.toAccountDeletionStatusUpdateMap(status, adminNotes))
-        .awaitResult()
-      Result.success(Unit)
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      FirebaseErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path)
-      Result.failure(Exception(FirebaseErrorHandler.formatUserFacingError(e, "Failed to update account deletion status")))
-    }
-  }
 
   override suspend fun testLiveConnectivity(): Result<FirestoreSyncSnapshot> = withContext(Dispatchers.IO) {
     try {

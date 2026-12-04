@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
@@ -24,12 +26,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import com.example.data.model.Product
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ProductCard
@@ -59,18 +64,27 @@ fun SearchScreen(
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val sortSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+  LaunchedEffect(searchQuery) {
+    val trimmed = searchQuery.trim()
+    if (trimmed.length >= 2) {
+      delay(800L)
+      viewModel.saveRecentSearch(trimmed)
+    }
+  }
+
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .background(MaterialTheme.colorScheme.background)
+      .background(PureWhite)
   ) {
     // 1. Search Input Bar & Filter Button Row
     SearchInputBarRow(
       searchQuery = searchQuery,
       isFilterActive = currentFilter != FilterState(),
-      onQueryChange = { viewModel.performSearch(it) },
+      onQueryChange = { viewModel.updateSearchQuery(it) },
       onClearClick = { viewModel.clearSearch() },
-      onFilterClick = { showFilterBottomSheet = true }
+      onFilterClick = { showFilterBottomSheet = true },
+      onSearchSubmit = { viewModel.performSearch(searchQuery) }
     )
 
     // 2. Sort & Active Filters Bar
@@ -84,7 +98,7 @@ fun SearchScreen(
       Text(
         text = "${filteredProducts.size} results found",
         style = MaterialTheme.typography.bodySmall,
-        color = TextSecondaryDark
+        color = TextSecondaryLight
       )
 
       Row(
@@ -104,7 +118,7 @@ fun SearchScreen(
         Text(
           text = currentSort.displayName,
           style = MaterialTheme.typography.labelSmall,
-          color = GoldPrimary,
+          color = GoldDark,
           fontWeight = FontWeight.Bold
         )
       }
@@ -124,7 +138,7 @@ fun SearchScreen(
               text = "Popular Searches",
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.Bold,
-              color = Color.White
+              color = PureBlack
             )
 
             LazyRow(
@@ -136,8 +150,8 @@ fun SearchScreen(
                 Surface(
                   onClick = { viewModel.performSearch(term) },
                   shape = RoundedCornerShape(20.dp),
-                  color = BlackSurfaceVariant,
-                  border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder)
+                  color = LightSurfaceVariant,
+                  border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder)
                 ) {
                   Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -146,7 +160,7 @@ fun SearchScreen(
                     Text(
                       text = term,
                       style = MaterialTheme.typography.labelMedium,
-                      color = Color.White,
+                      color = PureBlack,
                       maxLines = 1,
                       softWrap = false,
                       overflow = TextOverflow.Visible
@@ -171,14 +185,19 @@ fun SearchScreen(
                   text = "Recent Searches",
                   style = MaterialTheme.typography.titleMedium,
                   fontWeight = FontWeight.Bold,
-                  color = Color.White
+                  color = PureBlack
                 )
 
                 Text(
                   text = "Clear",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = TextMutedDark,
-                  modifier = Modifier.clickable { viewModel.recentSearches.value = emptyList() }
+                  style = MaterialTheme.typography.labelMedium,
+                  color = GoldDark,
+                  fontWeight = FontWeight.SemiBold,
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { viewModel.clearRecentSearches() }
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag("recent_searches_clear_button")
                 )
               }
 
@@ -195,19 +214,19 @@ fun SearchScreen(
                   Icon(
                     imageVector = Icons.Default.History,
                     contentDescription = null,
-                    tint = TextSecondaryDark,
+                    tint = TextSecondaryLight,
                     modifier = Modifier.size(18.dp)
                   )
                   Text(
                     text = search,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
+                    color = PureBlack,
                     modifier = Modifier.weight(1f)
                   )
                   Icon(
                     imageVector = Icons.Default.NorthWest,
                     contentDescription = null,
-                    tint = TextMutedDark,
+                    tint = TextMutedLight,
                     modifier = Modifier.size(16.dp)
                   )
                 }
@@ -222,7 +241,7 @@ fun SearchScreen(
             text = "Explore Our Products",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = Color.White
+            color = PureBlack
           )
         }
 
@@ -272,7 +291,12 @@ fun SearchScreen(
             ProductCard(
               product = product,
               isWishlisted = wishlistedIds.contains(product.id),
-              onProductClick = { onProductClick(product) },
+              onProductClick = {
+                if (searchQuery.isNotBlank()) {
+                  viewModel.saveRecentSearch(searchQuery)
+                }
+                onProductClick(product)
+              },
               onWishlistToggle = { viewModel.toggleWishlist(product.id) },
               onAddToCart = { viewModel.addToCart(product) },
               modifier = Modifier.fillMaxWidth()
@@ -288,8 +312,8 @@ fun SearchScreen(
     ModalBottomSheet(
       onDismissRequest = { showFilterBottomSheet = false },
       sheetState = sheetState,
-      containerColor = BlackSurface,
-      tonalElevation = 8.dp
+      containerColor = PureWhite,
+      tonalElevation = 0.dp
     ) {
       var tempFilter by remember { mutableStateOf(currentFilter) }
 
@@ -308,17 +332,17 @@ fun SearchScreen(
             text = "Filter Products",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
-            color = GoldPrimary
+            color = PureBlack
           )
 
           TextButton(onClick = {
             tempFilter = FilterState()
           }) {
-            Text("Reset All", color = TextSecondaryDark)
+            Text("Reset All", color = GoldDark, fontWeight = FontWeight.SemiBold)
           }
         }
 
-        Divider(color = BlackDivider)
+        HorizontalDivider(color = LightDivider)
 
         // 1. In Stock Only Switch
         Row(
@@ -326,13 +350,13 @@ fun SearchScreen(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Text("In Stock Only", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+          Text("In Stock Only", color = PureBlack, style = MaterialTheme.typography.bodyMedium)
           Switch(
             checked = tempFilter.inStockOnly,
             onCheckedChange = { tempFilter = tempFilter.copy(inStockOnly = it) },
             colors = SwitchDefaults.colors(
-              checkedThumbColor = GoldPrimary,
-              checkedTrackColor = GoldDark
+              checkedThumbColor = PureWhite,
+              checkedTrackColor = GoldPrimary
             )
           )
         }
@@ -343,25 +367,31 @@ fun SearchScreen(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Text("Discounted / On Sale Only", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+          Text("Discounted / On Sale Only", color = PureBlack, style = MaterialTheme.typography.bodyMedium)
           Switch(
             checked = tempFilter.discountOnly,
             onCheckedChange = { tempFilter = tempFilter.copy(discountOnly = it) },
             colors = SwitchDefaults.colors(
-              checkedThumbColor = GoldPrimary,
-              checkedTrackColor = GoldDark
+              checkedThumbColor = PureWhite,
+              checkedTrackColor = GoldPrimary
             )
           )
         }
 
         // 3. Category Filter
-        Text("Category", color = GoldLight, fontWeight = FontWeight.Bold)
+        Text("Category", color = PureBlack, fontWeight = FontWeight.Bold)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           item {
             FilterChip(
               selected = tempFilter.selectedCategoryId == null,
               onClick = { tempFilter = tempFilter.copy(selectedCategoryId = null) },
-              label = { Text("All Categories") }
+              label = { Text("All Categories") },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = GoldPrimary,
+                selectedLabelColor = PureBlack,
+                containerColor = LightSurfaceVariant,
+                labelColor = PureBlack
+              )
             )
           }
           items(categories) { cat ->
@@ -372,7 +402,13 @@ fun SearchScreen(
                   selectedCategoryId = if (tempFilter.selectedCategoryId == cat.id) null else cat.id
                 )
               },
-              label = { Text(cat.name) }
+              label = { Text(cat.name) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = GoldPrimary,
+                selectedLabelColor = PureBlack,
+                containerColor = LightSurfaceVariant,
+                labelColor = PureBlack
+              )
             )
           }
         }
@@ -380,7 +416,7 @@ fun SearchScreen(
         // 4. Price Slider
         Text(
           text = "Price Range: Rs. ${tempFilter.minPrice.toInt()} - Rs. ${tempFilter.maxPrice.toInt()}",
-          color = GoldLight,
+          color = PureBlack,
           fontWeight = FontWeight.Bold
         )
         Slider(
@@ -390,7 +426,8 @@ fun SearchScreen(
           steps = 24,
           colors = SliderDefaults.colors(
             thumbColor = GoldPrimary,
-            activeTrackColor = GoldPrimary
+            activeTrackColor = GoldPrimary,
+            inactiveTrackColor = LightCardBorder
           )
         )
 
@@ -406,7 +443,7 @@ fun SearchScreen(
           shape = RoundedCornerShape(12.dp),
           colors = ButtonDefaults.buttonColors(
             containerColor = GoldPrimary,
-            contentColor = BlackMain
+            contentColor = PureBlack
           )
         ) {
           Text("Apply Filters", fontWeight = FontWeight.Bold)
@@ -422,8 +459,8 @@ fun SearchScreen(
     ModalBottomSheet(
       onDismissRequest = { showSortBottomSheet = false },
       sheetState = sortSheetState,
-      containerColor = BlackSurface,
-      tonalElevation = 8.dp
+      containerColor = PureWhite,
+      tonalElevation = 0.dp
     ) {
       Column(
         modifier = Modifier
@@ -435,10 +472,10 @@ fun SearchScreen(
           text = "Sort By",
           style = MaterialTheme.typography.titleLarge,
           fontWeight = FontWeight.Bold,
-          color = GoldPrimary
+          color = PureBlack
         )
 
-        Divider(color = BlackDivider)
+        HorizontalDivider(color = LightDivider)
 
         SortOption.values().forEach { option ->
           val isSelected = currentSort == option
@@ -446,6 +483,7 @@ fun SearchScreen(
             modifier = Modifier
               .fillMaxWidth()
               .clip(RoundedCornerShape(8.dp))
+              .background(if (isSelected) LightGoldTint else PureWhite)
               .clickable {
                 viewModel.sortOption.value = option
                 showSortBottomSheet = false
@@ -457,7 +495,7 @@ fun SearchScreen(
             Text(
               text = option.displayName,
               style = MaterialTheme.typography.bodyLarge,
-              color = if (isSelected) GoldPrimary else Color.White,
+              color = if (isSelected) GoldDark else PureBlack,
               fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
             )
 
@@ -485,17 +523,19 @@ internal fun SearchInputBarRow(
   onQueryChange: (String) -> Unit,
   onClearClick: () -> Unit,
   onFilterClick: () -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  onSearchSubmit: () -> Unit = {}
 ) {
+  val focusManager = LocalFocusManager.current
   val interactionSource = remember { MutableInteractionSource() }
   val searchShape = RoundedCornerShape(12.dp)
   val searchColors = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = GoldPrimary,
-    unfocusedBorderColor = BlackCardBorder,
-    focusedContainerColor = BlackSurfaceVariant,
-    unfocusedContainerColor = BlackSurfaceVariant,
-    focusedTextColor = Color.White,
-    unfocusedTextColor = Color.White,
+    unfocusedBorderColor = LightCardBorder,
+    focusedContainerColor = LightSurfaceVariant,
+    unfocusedContainerColor = LightSurfaceVariant,
+    focusedTextColor = PureBlack,
+    unfocusedTextColor = PureBlack,
     cursorColor = GoldPrimary
   )
 
@@ -514,7 +554,14 @@ internal fun SearchInputBarRow(
         .height(52.dp)
         .testTag("search_input_bar"),
       singleLine = true,
-      textStyle = LocalTextStyle.current.copy(color = Color.White),
+      keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+      keyboardActions = KeyboardActions(
+        onSearch = {
+          focusManager.clearFocus()
+          onSearchSubmit()
+        }
+      ),
+      textStyle = LocalTextStyle.current.copy(color = PureBlack),
       cursorBrush = SolidColor(GoldPrimary),
       interactionSource = interactionSource,
       decorationBox = { innerTextField ->
@@ -528,7 +575,7 @@ internal fun SearchInputBarRow(
           placeholder = {
             Text(
               text = "Search products, brands, materials...",
-              color = TextSecondaryDark,
+              color = TextSecondaryLight,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
             )
@@ -549,7 +596,7 @@ internal fun SearchInputBarRow(
                 Icon(
                   imageVector = Icons.Default.Clear,
                   contentDescription = "Clear search",
-                  tint = TextSecondaryDark
+                  tint = TextSecondaryLight
                 )
               }
             }
@@ -581,14 +628,14 @@ internal fun SearchInputBarRow(
       modifier = Modifier
         .size(52.dp)
         .clip(RoundedCornerShape(12.dp))
-        .background(if (isFilterActive) GoldPrimary else BlackSurfaceVariant)
-        .border(1.dp, if (isFilterActive) GoldPrimary else BlackCardBorder, RoundedCornerShape(12.dp))
+        .background(if (isFilterActive) GoldPrimary else LightSurfaceVariant)
+        .border(1.dp, if (isFilterActive) GoldPrimary else LightCardBorder, RoundedCornerShape(12.dp))
         .testTag("search_filter_button")
     ) {
       Icon(
         imageVector = Icons.Outlined.Tune,
         contentDescription = "Filter Products",
-        tint = if (isFilterActive) BlackMain else GoldPrimary
+        tint = if (isFilterActive) PureBlack else GoldDark
       )
     }
   }

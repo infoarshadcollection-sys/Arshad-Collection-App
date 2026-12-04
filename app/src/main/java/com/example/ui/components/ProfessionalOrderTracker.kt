@@ -29,16 +29,12 @@ import com.example.ui.theme.*
 import com.example.util.CourierTrackingUtils
 
 /**
- * Displays the customer order status, manual Courier Details (Courier Name,
- * Tracking ID / Consignment Number, and direct clickable Courier Tracking Website link),
- * and quick actions (View Invoice, PDF Invoice, Order Again).
+ * Displays the customer order status and manual Courier Details (Courier Name,
+ * Tracking ID / Consignment Number, and direct clickable Courier Tracking Website link).
  */
 @Composable
 fun ProfessionalOrderTracker(
   order: CustomerOrder,
-  onOrderAgainClick: () -> Unit,
-  onDownloadInvoiceClick: () -> Unit,
-  onViewInvoiceClick: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
@@ -48,8 +44,8 @@ fun ProfessionalOrderTracker(
 
   Card(
     modifier = modifier.fillMaxWidth(),
-    colors = CardDefaults.cardColors(containerColor = BlackCard),
-    border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
+    colors = CardDefaults.cardColors(containerColor = PureWhite),
+    border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
     shape = RoundedCornerShape(16.dp)
   ) {
     Column(
@@ -63,6 +59,9 @@ fun ProfessionalOrderTracker(
         verticalAlignment = Alignment.CenterVertically
       ) {
         Row(
+          modifier = Modifier
+            .weight(1f)
+            .padding(end = 8.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -70,7 +69,7 @@ fun ProfessionalOrderTracker(
             modifier = Modifier
               .size(40.dp)
               .clip(RoundedCornerShape(10.dp))
-              .background(GoldPrimary.copy(alpha = 0.14f))
+              .background(LightGoldTint)
               .border(1.dp, GoldPrimary.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center
           ) {
@@ -85,14 +84,18 @@ fun ProfessionalOrderTracker(
           Column {
             Text(
               text = "Order #${order.orderNumber}",
-              color = Color.White,
+              color = PureBlack,
               fontWeight = FontWeight.Bold,
-              fontSize = 15.sp
+              fontSize = 15.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
             Text(
               text = "${order.paymentMethod.ifBlank { "Cash on Delivery" }} • ${order.paymentStatus.ifBlank { "Pending" }}",
-              color = TextMutedDark,
-              fontSize = 11.sp
+              color = TextMutedLight,
+              fontSize = 11.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
           }
         }
@@ -100,13 +103,13 @@ fun ProfessionalOrderTracker(
         OrderStatusPill(order.orderStatus)
       }
 
-      HorizontalDivider(color = BlackDivider)
+      HorizontalDivider(color = LightDivider)
 
       // 2. Courier Details Box (Courier Name, Tracking ID, Clickable Tracking Website Link)
       Surface(
-        color = BlackSurfaceVariant,
+        color = LightSurfaceVariant,
         shape = RoundedCornerShape(12.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
         modifier = Modifier.fillMaxWidth()
       ) {
         Column(
@@ -115,7 +118,7 @@ fun ProfessionalOrderTracker(
         ) {
           Text(
             "Courier Details",
-            color = GoldPrimary,
+            color = GoldDark,
             fontWeight = FontWeight.Bold,
             fontSize = 13.sp
           )
@@ -123,7 +126,7 @@ fun ProfessionalOrderTracker(
           if (!hasCourierDetails) {
             Text(
               "Courier details will appear here once your order is dispatched by Arshad Collection.",
-              color = TextSecondaryDark,
+              color = TextSecondaryLight,
               fontSize = 12.sp,
               lineHeight = 17.sp
             )
@@ -134,8 +137,8 @@ fun ProfessionalOrderTracker(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
               ) {
-                Text("Courier Name", color = TextMutedDark, fontSize = 12.sp)
-                Text(order.courier, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("Courier Name", color = TextMutedLight, fontSize = 12.sp)
+                Text(order.courier, color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 13.sp)
               }
             }
 
@@ -146,8 +149,8 @@ fun ProfessionalOrderTracker(
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 Column(modifier = Modifier.weight(1f)) {
-                  Text("Tracking ID / Consignment #", color = TextMutedDark, fontSize = 11.sp)
-                  Text(order.trackingNumber, color = GoldLight, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                  Text("Tracking ID / Consignment #", color = TextMutedLight, fontSize = 11.sp)
+                  Text(order.trackingNumber, color = PureBlack, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
                 }
 
                 OutlinedButton(
@@ -160,11 +163,11 @@ fun ProfessionalOrderTracker(
                   shape = RoundedCornerShape(8.dp),
                   contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                   modifier = Modifier.height(34.dp),
-                  border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.6f))
+                  border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary)
                 ) {
-                  Icon(Icons.Default.ContentCopy, contentDescription = "Copy Tracking ID", tint = GoldPrimary, modifier = Modifier.size(13.dp))
+                  Icon(Icons.Default.ContentCopy, contentDescription = "Copy Tracking ID", tint = GoldDark, modifier = Modifier.size(13.dp))
                   Spacer(modifier = Modifier.width(4.dp))
-                  Text("Copy", color = GoldPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                  Text("Copy", color = GoldDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
               }
             }
@@ -172,7 +175,7 @@ fun ProfessionalOrderTracker(
             if (hasValidTrackingUrl) {
               Surface(
                 onClick = { CourierTrackingUtils.openTrackingWebsite(context, normalizedTrackUrl) },
-                color = GoldPrimary.copy(alpha = 0.16f),
+                color = LightGoldTint,
                 shape = RoundedCornerShape(10.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary),
                 modifier = Modifier.fillMaxWidth()
@@ -185,13 +188,13 @@ fun ProfessionalOrderTracker(
                   Column(modifier = Modifier.weight(1f)) {
                     Text(
                       text = "Track Parcel on ${order.courier.ifBlank { "Courier Website" }}",
-                      color = GoldPrimary,
+                      color = PureBlack,
                       fontWeight = FontWeight.Bold,
                       fontSize = 12.sp
                     )
                     Text(
                       text = normalizedTrackUrl,
-                      color = GoldLight,
+                      color = GoldDark,
                       fontSize = 11.sp,
                       maxLines = 1,
                       overflow = TextOverflow.Ellipsis
@@ -200,63 +203,13 @@ fun ProfessionalOrderTracker(
                   Icon(
                     imageVector = Icons.Default.OpenInNew,
                     contentDescription = "Open Courier Tracking Website",
-                    tint = GoldPrimary,
+                    tint = GoldDark,
                     modifier = Modifier.size(18.dp)
                   )
                 }
               }
             }
           }
-        }
-      }
-
-      HorizontalDivider(color = BlackDivider)
-
-      // 3. Action Buttons: View Invoice, PDF Invoice & Order Again
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-          Button(
-            onClick = onViewInvoiceClick,
-            colors = ButtonDefaults.buttonColors(
-              containerColor = GoldPrimary,
-              contentColor = BlackMain
-            ),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.weight(1f).height(44.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp)
-          ) {
-            Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(5.dp))
-            Text("View Invoice", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-          }
-
-          OutlinedButton(
-            onClick = onDownloadInvoiceClick,
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldPrimary),
-            border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.weight(1f).height(44.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp)
-          ) {
-            Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(5.dp))
-            Text("PDF Invoice", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-          }
-        }
-
-        OutlinedButton(
-          onClick = onOrderAgainClick,
-          colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-          border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
-          shape = RoundedCornerShape(10.dp),
-          modifier = Modifier.fillMaxWidth().height(42.dp)
-        ) {
-          Icon(Icons.Outlined.Replay, contentDescription = null, modifier = Modifier.size(16.dp), tint = GoldLight)
-          Spacer(modifier = Modifier.width(6.dp))
-          Text("Order Again", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
         }
       }
     }
@@ -266,23 +219,25 @@ fun ProfessionalOrderTracker(
 @Composable
 fun OrderStatusPill(status: OrderStatus) {
   val (color, bgColor) = when (status) {
-    OrderStatus.DELIVERED -> GreenStock to GreenStock.copy(alpha = 0.2f)
-    OrderStatus.FAILED_DELIVERY, OrderStatus.CANCELLED, OrderStatus.RETURNED -> RedDiscount to RedDiscount.copy(alpha = 0.2f)
-    OrderStatus.IN_TRANSIT -> Color(0xFFA855F7) to Color(0xFF581C87).copy(alpha = 0.3f)
-    OrderStatus.SHIPPED, OrderStatus.OUT_FOR_DELIVERY -> Color(0xFF38BDF8) to Color(0xFF0369A1).copy(alpha = 0.3f)
-    else -> GoldPrimary to GoldPrimary.copy(alpha = 0.2f)
+    OrderStatus.DELIVERED -> Color(0xFF065F46) to Color(0xFFECFDF5)
+    OrderStatus.FAILED_DELIVERY, OrderStatus.CANCELLED, OrderStatus.RETURNED -> RedDiscount to Color(0xFFFEF2F2)
+    OrderStatus.IN_TRANSIT -> Color(0xFF6B21A8) to Color(0xFFF3E8FF)
+    OrderStatus.SHIPPED, OrderStatus.OUT_FOR_DELIVERY -> Color(0xFF0369A1) to Color(0xFFE0F2FE)
+    else -> GoldDark to LightGoldTint
   }
 
   Surface(
     color = bgColor,
     shape = RoundedCornerShape(6.dp),
-    border = androidx.compose.foundation.BorderStroke(1.dp, color)
+    border = androidx.compose.foundation.BorderStroke(1.dp, color.copy(alpha = 0.5f))
   ) {
     Text(
       text = status.displayName.uppercase(),
       color = color,
       fontSize = 11.sp,
       fontWeight = FontWeight.Bold,
+      maxLines = 1,
+      softWrap = false,
       modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
     )
   }

@@ -60,7 +60,7 @@ fun SplashScreen(
   Box(
     modifier = Modifier
       .fillMaxSize()
-      .background(Color.Black),
+      .background(PureWhite),
     contentAlignment = Alignment.Center
   ) {
     Column(
@@ -92,7 +92,8 @@ fun SplashScreen(
     // Bottom Pakistani delivery indicator
     Text(
       text = "Delivering Quality Across Pakistan 🇵🇰",
-      color = GoldLight.copy(alpha = 0.8f),
+      color = GoldDark,
+      fontWeight = FontWeight.SemiBold,
       style = MaterialTheme.typography.labelSmall,
       modifier = Modifier
         .align(Alignment.BottomCenter)

@@ -34,7 +34,7 @@ class SupabaseEmailService(private val config: SupabaseConfig) {
   companion object {
     private const val TAG = "SupabaseEmailService"
     const val ADMIN_EMAIL = "info@arshadcollection.store"
-    const val EDGE_FUNCTION_ENDPOINT = "https://mqpssfovovuhfkqhytpg.supabase.co/functions/v1/resend-email"
+    const val EDGE_FUNCTION_ENDPOINT = "https://zfufthkakvhbfgpggrhq.supabase.co/functions/v1/resend-email"
   }
 
   private val httpClient: OkHttpClient = OkHttpClient.Builder()

@@ -4,7 +4,15 @@ import android.app.Application
 import android.content.Context
 import android.os.Looper
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.ArshadDatabase
 import com.example.data.local.AuthSessionManager
@@ -12,7 +20,10 @@ import com.example.data.model.User
 import com.example.data.repository.ArshadRepository
 import com.example.data.supabase.SupabaseClient
 import com.example.data.supabase.SupabaseConfig
+import com.example.ui.screens.LoginScreen
+import com.example.ui.screens.RegisterScreen
 import com.example.ui.screens.SplashScreen
+import com.example.ui.theme.ArshadCollectionTheme
 import com.example.ui.viewmodel.ShopViewModel
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.delay
@@ -55,7 +66,6 @@ class LoginSessionPersistenceTest {
 
   private fun clearAllAuthAndPrefs() {
     app.getSharedPreferences(AuthSessionManager.AUTH_INDEX_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
-    app.getSharedPreferences(AuthSessionManager.ADMIN_SESSION_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
     app.getSharedPreferences(AuthSessionManager.CUSTOMER_SESSION_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
     app.getSharedPreferences("arshad_session_crypto_prefs", Context.MODE_PRIVATE).edit().clear().commit()
     SupabaseConfig(app).clearCredentials()
@@ -74,60 +84,22 @@ class LoginSessionPersistenceTest {
   }
 
   @Test
-  fun `admin login persists across app close and reopen until manual logout`() = runBlocking {
+  fun `customer-only app does not seed admin account and blocks admin portal login`() = runBlocking {
     val db = ArshadDatabase.getDatabase(app)
-    val repo = ArshadRepository(db, app)
-    repo.ensureAdminAccountSeeded()
+    com.example.data.local.DatabaseInitializer.seedDatabase(db)
 
-    // Session 1: Admin logs in
-    val vm1 = ShopViewModel(app)
-    waitUntil { vm1.currentScreen.value.isNotBlank() }
+    assertNull("Customer-only app must never seed arshad_admin", db.userDao().getUserByUsername("arshad_admin"))
+    assertNull("Customer-only app must never seed admin email", db.userDao().getUserByEmail("info@arshadcollection.store"))
 
-    vm1.login(
+    val vm = ShopViewModel(app)
+    vm.login(
       email = "info@arshadcollection.store",
       username = "arshad_admin",
       password = "Arshad@548"
     )
-    waitUntil { vm1.isUserLoggedIn.value && vm1.isAdminLoggedIn.value }
-    assertEquals("admin", vm1.currentUser.value?.role)
-    assertEquals("info@arshadcollection.store", vm1.currentUser.value?.email)
-
-    // Simulate app close & reopen by creating a brand new ShopViewModel instance
-    val vmReopened = ShopViewModel(app)
-    // Restored synchronously at construction AND preserved after async reconciliation
-    assertTrue("Admin session must be active immediately on reopen", vmReopened.isUserLoggedIn.value)
-    assertTrue("Admin privileges must be active immediately on reopen", vmReopened.isAdminLoggedIn.value)
-    assertEquals("admin", vmReopened.currentUser.value?.role)
-    assertEquals("info@arshadcollection.store", vmReopened.currentUser.value?.email)
-
-    // Wait for async init coroutine to complete reconciliation & verify still logged in
-    waitUntil { vmReopened.currentUser.value?.id ?: 0L > 0L }
-    Shadows.shadowOf(Looper.getMainLooper()).idle()
-    assertTrue(vmReopened.isUserLoggedIn.value)
-    assertTrue(vmReopened.isAdminLoggedIn.value)
-    assertEquals("ac_admin_master_official", vmReopened.currentUser.value?.uid)
-
-    // Reopen a third time (e.g., phone reboot) without ever touching logout
-    val vmAfterReboot = ShopViewModel(app)
-    assertTrue(vmAfterReboot.isUserLoggedIn.value)
-    assertTrue(vmAfterReboot.isAdminLoggedIn.value)
-
-    // Only manual Logout clears the session
-    vmAfterReboot.logout()
-    assertFalse(vmAfterReboot.isUserLoggedIn.value)
-    assertFalse(vmAfterReboot.isAdminLoggedIn.value)
-    assertNull(vmAfterReboot.currentUser.value)
-    assertEquals("login", vmAfterReboot.currentScreen.value)
-
-    // Reopening after manual Logout keeps Admin logged out
-    val vmAfterLogoutReopen = ShopViewModel(app)
-    repeat(5) {
-      Shadows.shadowOf(Looper.getMainLooper()).idle()
-      delay(40)
-    }
-    assertFalse(vmAfterLogoutReopen.isUserLoggedIn.value)
-    assertFalse(vmAfterLogoutReopen.isAdminLoggedIn.value)
-    assertNull(vmAfterLogoutReopen.currentUser.value)
+    waitUntil { !vm.authLoading.value && vm.authError.value != null }
+    assertFalse("Admin login must not succeed in customer-only app", vm.isUserLoggedIn.value)
+    assertNull(vm.currentUser.value)
   }
 
   @Test
@@ -149,14 +121,12 @@ class LoginSessionPersistenceTest {
       password = custPass
     )
     waitUntil { vm1.isUserLoggedIn.value && vm1.currentUser.value?.email == custEmail }
-    assertFalse(vm1.isAdminLoggedIn.value)
     assertEquals("customer", vm1.currentUser.value?.role)
     val registeredUid = vm1.currentUser.value!!.uid
 
     // App closed and reopened (Customer stays logged in)
     val vmReopened = ShopViewModel(app)
     assertTrue("Customer session must restore synchronously on reopen", vmReopened.isUserLoggedIn.value)
-    assertFalse(vmReopened.isAdminLoggedIn.value)
     assertEquals(custEmail, vmReopened.currentUser.value?.email)
     assertEquals("customer", vmReopened.currentUser.value?.role)
     assertEquals(registeredUid, vmReopened.currentUser.value?.uid)
@@ -188,7 +158,7 @@ class LoginSessionPersistenceTest {
   }
 
   @Test
-  fun `admin and customer sessions remain strictly separate and resist tampering`() {
+  fun `customer session resists role spoofing and HMAC tampering`() {
     val sessionManager = AuthSessionManager(app)
     val customer = User(
       id = 10L,
@@ -201,64 +171,59 @@ class LoginSessionPersistenceTest {
     sessionManager.saveSession(customer)
 
     val customerPrefs = app.getSharedPreferences(AuthSessionManager.CUSTOMER_SESSION_PREFS, Context.MODE_PRIVATE)
-    val adminPrefs = app.getSharedPreferences(AuthSessionManager.ADMIN_SESSION_PREFS, Context.MODE_PRIVATE)
-
     assertEquals("ac_user_cust123", customerPrefs.getString("uid", null))
-    assertNull("Admin session store must not receive customer data", adminPrefs.getString("uid", null))
 
-    // Attempt privilege escalation: customer claims admin email or role without allowlist/HMAC
+    // Attempt privilege escalation: customer claims admin role -> coerced to "customer"
     val spoofed = customer.copy(role = "admin")
     sessionManager.saveSession(spoofed)
     val restoredSpoof = sessionManager.restoreActiveSession()
     assertNotNull(restoredSpoof)
     assertEquals("customer", restoredSpoof!!.user.role)
-    assertNull(adminPrefs.getString("uid", null))
 
     // Tamper stored role directly in SharedPreferences -> HMAC must reject!
     customerPrefs.edit().putString("role", "admin").commit()
     assertNull("Tampered session must fail HMAC verification", sessionManager.restoreActiveSession())
 
-    // Save genuine Admin session in separate Admin store
-    val admin = User(
-      id = 1L,
-      uid = "ac_admin_master_official",
-      email = "info@arshadcollection.store",
-      username = "arshad_admin",
-      role = "admin",
-      createdAt = 2000L
-    )
-    sessionManager.saveSession(admin)
-    val restoredAdmin = sessionManager.restoreActiveSession()
-    assertNotNull(restoredAdmin)
-    assertEquals("admin", restoredAdmin!!.user.role)
-    assertEquals("ac_admin_master_official", adminPrefs.getString("uid", null))
-
-    // Clearing Admin session does not elevate Customer or leak Admin session
-    sessionManager.clearAdminSession()
+    // Clearing active session clears customer session cleanly
+    sessionManager.saveSession(customer)
+    assertNotNull(sessionManager.restoreActiveSession())
+    sessionManager.clearActiveSession()
     assertNull(sessionManager.restoreActiveSession())
-    assertNull(sessionManager.restoreAdminSession())
   }
 
   @Test
   fun `legacy active_user_uid session migrates cleanly on app reopen`() = runBlocking {
     val db = ArshadDatabase.getDatabase(app)
-    val repo = ArshadRepository(db, app)
-    repo.ensureAdminAccountSeeded()
+    val legacyUid = "ac_user_legacy_cust_001"
+    val legacyEmail = "legacy.customer@example.com"
+    db.userDao().getUserByEmail(legacyEmail)?.let { db.userDao().deleteUserById(it.id) }
+    val salt = com.example.util.SecurityHelper.generateSalt()
+    db.userDao().insertUser(
+      com.example.data.local.UserEntity(
+        uid = legacyUid,
+        email = legacyEmail,
+        username = "legacycust",
+        passwordHash = com.example.util.SecurityHelper.hashPassword("Password@123", salt),
+        salt = salt,
+        role = "customer"
+      )
+    )
 
     // Simulate pre-upgrade install with only legacy active_user_uid in arshad_auth_prefs
     app.getSharedPreferences(AuthSessionManager.AUTH_INDEX_PREFS, Context.MODE_PRIVATE)
       .edit()
-      .putString(AuthSessionManager.KEY_ACTIVE_UID, "ac_admin_master_official")
+      .putString(AuthSessionManager.KEY_ACTIVE_UID, legacyUid)
       .commit()
 
     val vm = ShopViewModel(app)
-    waitUntil { vm.isUserLoggedIn.value && vm.isAdminLoggedIn.value }
-    assertEquals("info@arshadcollection.store", vm.currentUser.value?.email)
+    waitUntil { vm.isUserLoggedIn.value }
+    assertEquals(legacyEmail, vm.currentUser.value?.email)
+    assertEquals("customer", vm.currentUser.value?.role)
 
     // Subsequent reopen restores synchronously via upgraded AuthSessionManager
     val vmNext = ShopViewModel(app)
     assertTrue(vmNext.isUserLoggedIn.value)
-    assertTrue(vmNext.isAdminLoggedIn.value)
+    assertEquals(legacyEmail, vmNext.currentUser.value?.email)
   }
 
   @Test
@@ -332,5 +297,116 @@ class LoginSessionPersistenceTest {
     composeTestRule.waitForIdle()
 
     assertEquals("main", routedDestination)
+  }
+
+  @Test
+  fun `registerScreen shows only Full Name, Email Address, Password and registers cleanly`() = runBlocking {
+    val db = ArshadDatabase.getDatabase(app)
+    val email1 = "ayesha.khan@example.com"
+    val email2 = "ayesha.khan.2@example.com"
+    db.userDao().getUserByEmail(email1)?.let { db.userDao().deleteUserById(it.id) }
+    db.userDao().getUserByEmail(email2)?.let { db.userDao().deleteUserById(it.id) }
+
+    val vm = ShopViewModel(app)
+    var registeredCount = 0
+
+    composeTestRule.setContent {
+      ArshadCollectionTheme {
+        RegisterScreen(
+          viewModel = vm,
+          onNavigateToLogin = {},
+          onRegisterSuccess = { registeredCount++ },
+          onContinueAsGuest = {}
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Official logo + required fields & buttons exist
+    composeTestRule.onNodeWithTag("register_official_logo").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Full Name").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Email Address").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Password").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("register_create_account_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("register_to_login_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("register_guest_button").performScrollTo().assertIsDisplayed()
+
+    // Removed fields/buttons must NOT exist
+    composeTestRule.onAllNodesWithText("Username", substring = true, ignoreCase = true).assertCountEquals(0)
+    composeTestRule.onAllNodesWithText("Confirm Password", substring = true, ignoreCase = true).assertCountEquals(0)
+    composeTestRule.onAllNodesWithText("Suggest Strong Password", substring = true, ignoreCase = true).assertCountEquals(0)
+
+    // Register with Full Name containing spaces
+    composeTestRule.onNodeWithTag("register_fullname_input").performScrollTo().performTextInput("Ayesha Khan")
+    composeTestRule.onNodeWithTag("register_email_input").performScrollTo().performTextInput(email1)
+    composeTestRule.onNodeWithTag("register_password_input").performScrollTo().performTextInput("StrongPass123")
+    composeTestRule.onNodeWithTag("register_create_account_button").performScrollTo().performClick()
+
+    waitUntil { vm.isUserLoggedIn.value && registeredCount == 1 }
+    assertEquals("Ayesha Khan", vm.currentUser.value?.username)
+    assertEquals(email1, vm.currentUser.value?.email)
+
+    // Second customer with same Full Name and different email can also sign up
+    vm.logout()
+    val vm2 = ShopViewModel(app)
+    val repo2 = ArshadRepository(db, app)
+    val secondResult = repo2.registerUser(email2, "Ayesha Khan", "StrongPass123")
+    assertTrue("Same Full Name with unique email should succeed", secondResult.isSuccess)
+    assertFalse(vm2.isUserLoggedIn.value)
+  }
+
+  @Test
+  fun `loginScreen shows only Email Address and Password and logs in existing user without username`() = runBlocking {
+    val db = ArshadDatabase.getDatabase(app)
+    val repo = ArshadRepository(db, app)
+    val email = "sara.malik@example.com"
+    val password = "Password@456"
+    db.userDao().getUserByEmail(email)?.let { db.userDao().deleteUserById(it.id) }
+    val createRes = repo.registerUser(email, "Sara Malik", password)
+    assertTrue(createRes.isSuccess)
+
+    val vm = ShopViewModel(app)
+    var loginSuccess = false
+    var createAccountClicked = false
+    var guestClicked = false
+
+    composeTestRule.setContent {
+      ArshadCollectionTheme {
+        LoginScreen(
+          viewModel = vm,
+          onNavigateToRegister = { createAccountClicked = true },
+          onLoginSuccess = { loginSuccess = true },
+          onContinueAsGuest = { guestClicked = true }
+        )
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    // Official logo + required fields & links exist
+    composeTestRule.onNodeWithTag("login_official_logo").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Email Address").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithText("Password").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("login_forgot_password_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("login_submit_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("login_to_register_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("login_guest_button").performScrollTo().assertIsDisplayed()
+
+    // Username field must NOT exist on LoginScreen
+    composeTestRule.onAllNodesWithText("Username", substring = true, ignoreCase = true).assertCountEquals(0)
+
+    // Login using Email + Password only
+    composeTestRule.onNodeWithTag("login_email_input").performScrollTo().performTextInput(email)
+    composeTestRule.onNodeWithTag("login_password_input").performScrollTo().performTextInput(password)
+    composeTestRule.onNodeWithTag("login_submit_button").performScrollTo().performClick()
+
+    waitUntil { vm.isUserLoggedIn.value && loginSuccess }
+    assertEquals("Sara Malik", vm.currentUser.value?.username)
+    assertEquals(email, vm.currentUser.value?.email)
+
+    // Verify secondary navigation actions remain clickable
+    composeTestRule.onNodeWithTag("login_to_register_button").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("login_guest_button").performScrollTo().performClick()
+    assertTrue(createAccountClicked)
+    assertTrue(guestClicked)
   }
 }

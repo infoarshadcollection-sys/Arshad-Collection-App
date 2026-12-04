@@ -21,7 +21,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.firebase.FirebaseAuthBridgeState
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.AccountDeletionRequest
 import com.example.data.model.CustomerOrder
 import com.example.data.model.ReturnExchangeRequest
@@ -43,8 +43,6 @@ fun ReturnExchangePolicyDialog(
   customerDefaultName: String,
   customerDefaultPhone: String,
   customerDefaultEmail: String,
-  firebaseAuthState: FirebaseAuthBridgeState = FirebaseAuthBridgeState.SignedOut,
-  onFirebaseAuthCompleted: (() -> Unit)? = null,
   onDismiss: () -> Unit,
   onSubmitRequest: (
     orderNumber: String,
@@ -84,7 +82,7 @@ fun ReturnExchangePolicyDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    containerColor = BlackSurface,
+    containerColor = PureWhite,
     title = {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -98,13 +96,13 @@ fun ReturnExchangePolicyDialog(
           ArshadBrandLogo(size = 32)
           Text(
             text = "Return & Exchange",
-            color = GoldPrimary,
+            color = PureBlack,
             fontWeight = FontWeight.Bold,
             fontSize = 18.sp
           )
         }
         IconButton(onClick = onDismiss) {
-          Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMutedDark)
+          Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMutedLight)
         }
       }
     },
@@ -118,8 +116,8 @@ fun ReturnExchangePolicyDialog(
         // Tab Selector
         TabRow(
           selectedTabIndex = selectedTab,
-          containerColor = BlackCard,
-          contentColor = GoldPrimary,
+          containerColor = LightSurfaceVariant,
+          contentColor = GoldDark,
           modifier = Modifier.clip(RoundedCornerShape(8.dp))
         ) {
           Tab(
@@ -210,13 +208,13 @@ fun ReturnExchangePolicyDialog(
                   )
                   Text(
                     "Request Submitted Successfully!",
-                    color = Color.White,
+                    color = PureBlack,
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp
                   )
                   Text(
                     "Our customer care team has received your request and will review it within 24 hours. You can track status under 'My Requests'.",
-                    color = TextSecondaryDark,
+                    color = TextSecondaryLight,
                     fontSize = 12.sp,
                     textAlign = TextAlign.Center
                   )
@@ -227,7 +225,7 @@ fun ReturnExchangePolicyDialog(
                     },
                     colors = ButtonDefaults.buttonColors(
                       containerColor = GoldPrimary,
-                      contentColor = BlackMain
+                      contentColor = PureBlack
                     )
                   ) {
                     Text("View My Requests", fontWeight = FontWeight.Bold)
@@ -242,25 +240,10 @@ fun ReturnExchangePolicyDialog(
                 item {
                   Text(
                     "Submit Return / Exchange Request",
-                    color = GoldLight,
+                    color = GoldDark,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp
                   )
-                }
-
-                if (onFirebaseAuthCompleted != null) {
-                  item {
-                    FirebaseGoogleAuthBanner(
-                      firebaseAuthState = firebaseAuthState,
-                      requireAdminPrivileges = false,
-                      onAuthCompleted = {
-                        formError = null
-                        onFirebaseAuthCompleted()
-                      },
-                      buttonTestTag = "return_dialog_google_auth_button",
-                      compact = true
-                    )
-                  }
                 }
 
                 // Request Type Selector (Exchange vs Return)
@@ -275,7 +258,9 @@ fun ReturnExchangePolicyDialog(
                       label = { Text("Exchange (Replacement)") },
                       colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = GoldPrimary,
-                        selectedLabelColor = BlackMain
+                        selectedLabelColor = PureBlack,
+                        containerColor = LightSurfaceVariant,
+                        labelColor = PureBlack
                       ),
                       modifier = Modifier.weight(1f)
                     )
@@ -285,7 +270,9 @@ fun ReturnExchangePolicyDialog(
                       label = { Text("Return (Refund)") },
                       colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = GoldPrimary,
-                        selectedLabelColor = BlackMain
+                        selectedLabelColor = PureBlack,
+                        containerColor = LightSurfaceVariant,
+                        labelColor = PureBlack
                       ),
                       modifier = Modifier.weight(1f)
                     )
@@ -296,14 +283,14 @@ fun ReturnExchangePolicyDialog(
                 item {
                   if (orders.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                      Text("Select Order", color = TextSecondaryDark, fontSize = 12.sp)
+                      Text("Select Order", color = TextSecondaryLight, fontSize = 12.sp)
                       orders.take(4).forEach { ord ->
                         Row(
                           modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (selectedOrderNumber == ord.orderNumber) GoldPrimary.copy(alpha = 0.15f) else BlackCard)
-                            .border(1.dp, if (selectedOrderNumber == ord.orderNumber) GoldPrimary else BlackCardBorder, RoundedCornerShape(8.dp))
+                            .background(if (selectedOrderNumber == ord.orderNumber) LightGoldTint else LightSurfaceVariant)
+                            .border(1.dp, if (selectedOrderNumber == ord.orderNumber) GoldPrimary else LightCardBorder, RoundedCornerShape(8.dp))
                             .clickable {
                               selectedOrderNumber = ord.orderNumber
                               customOrderNumber = ord.orderNumber
@@ -313,8 +300,8 @@ fun ReturnExchangePolicyDialog(
                           verticalAlignment = Alignment.CenterVertically
                         ) {
                           Column {
-                            Text(ord.orderNumber, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Text("${ord.items.size} item(s) • Total: Rs. ${ord.total.toInt()}", color = TextSecondaryDark, fontSize = 11.sp)
+                            Text(ord.orderNumber, color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("${ord.items.size} item(s) • Total: Rs. ${ord.total.toInt()}", color = TextSecondaryLight, fontSize = 11.sp)
                           }
                           RadioButton(
                             selected = selectedOrderNumber == ord.orderNumber,
@@ -371,7 +358,7 @@ fun ReturnExchangePolicyDialog(
                 // Reason Selection
                 item {
                   Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Reason for Request", color = TextSecondaryDark, fontSize = 12.sp)
+                    Text("Reason for Request", color = TextSecondaryLight, fontSize = 12.sp)
                     reasonsList.forEach { reason ->
                       Row(
                         modifier = Modifier
@@ -387,7 +374,7 @@ fun ReturnExchangePolicyDialog(
                           colors = RadioButtonDefaults.colors(selectedColor = GoldPrimary)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(reason, color = Color.White, fontSize = 12.sp)
+                        Text(reason, color = PureBlack, fontSize = 12.sp)
                       }
                     }
                   }
@@ -454,14 +441,14 @@ fun ReturnExchangePolicyDialog(
                       .height(48.dp),
                     colors = ButtonDefaults.buttonColors(
                       containerColor = GoldPrimary,
-                      contentColor = BlackMain
+                      contentColor = PureBlack
                     ),
                     shape = RoundedCornerShape(8.dp)
                   ) {
                     if (isSubmitting) {
                       CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
-                        color = BlackMain,
+                        color = PureBlack,
                         strokeWidth = 2.dp
                       )
                       Spacer(modifier = Modifier.width(8.dp))
@@ -492,13 +479,13 @@ fun ReturnExchangePolicyDialog(
                   Icon(
                     imageVector = Icons.Outlined.AssignmentReturn,
                     contentDescription = null,
-                    tint = TextMutedDark,
+                    tint = TextMutedLight,
                     modifier = Modifier.size(42.dp)
                   )
-                  Text("No Requests Submitted", color = Color.White, fontWeight = FontWeight.Bold)
+                  Text("No Requests Submitted", color = PureBlack, fontWeight = FontWeight.Bold)
                   Text(
                     "You haven't submitted any return or exchange requests yet.",
-                    color = TextSecondaryDark,
+                    color = TextSecondaryLight,
                     fontSize = 12.sp,
                     textAlign = TextAlign.Center
                   )
@@ -513,8 +500,8 @@ fun ReturnExchangePolicyDialog(
                 items(userRequests, key = { it.id }) { req ->
                   Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = BlackCard),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder)
+                    colors = CardDefaults.cardColors(containerColor = LightSurfaceVariant),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder)
                   ) {
                     Column(
                       modifier = Modifier.padding(12.dp),
@@ -528,29 +515,29 @@ fun ReturnExchangePolicyDialog(
                         Text(
                           "Order #${req.orderNumber}",
                           fontWeight = FontWeight.Bold,
-                          color = Color.White,
+                          color = PureBlack,
                           fontSize = 13.sp
                         )
                         StatusBadge(req.status)
                       }
                       Text(
                         "${req.requestType} • ${req.reason}",
-                        color = GoldLight,
+                        color = GoldDark,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                       )
                       if (req.details.isNotBlank()) {
-                        Text(req.details, color = TextSecondaryDark, fontSize = 11.sp)
+                        Text(req.details, color = TextSecondaryLight, fontSize = 11.sp)
                       }
                       if (req.adminNotes.isNotBlank()) {
                         Surface(
-                          color = BlackSurfaceVariant,
+                          color = LightGoldTint,
                           shape = RoundedCornerShape(4.dp),
                           modifier = Modifier.fillMaxWidth()
                         ) {
                           Text(
                             "Admin Note: ${req.adminNotes}",
-                            color = GoldPrimary,
+                            color = GoldDark,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(6.dp)
                           )
@@ -558,7 +545,7 @@ fun ReturnExchangePolicyDialog(
                       }
                       Text(
                         "Submitted on ${dateFormatter.format(Date(req.createdAt))}",
-                        color = TextMutedDark,
+                        color = TextMutedLight,
                         fontSize = 10.sp
                       )
                     }
@@ -575,7 +562,7 @@ fun ReturnExchangePolicyDialog(
         onClick = onDismiss,
         colors = ButtonDefaults.buttonColors(
           containerColor = GoldPrimary,
-          contentColor = BlackMain
+          contentColor = PureBlack
         )
       ) {
         Text("Close", fontWeight = FontWeight.Bold)
@@ -597,7 +584,7 @@ fun PrivacyPolicyDialog(
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
-    containerColor = BlackSurface,
+    containerColor = PureWhite,
     title = {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -609,10 +596,10 @@ fun PrivacyPolicyDialog(
           horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
           ArshadBrandLogo(size = 32)
-          Text("Privacy Policy", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+          Text("Privacy Policy", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         }
         IconButton(onClick = onDismiss) {
-          Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMutedDark)
+          Icon(Icons.Default.Close, contentDescription = "Close", tint = TextMutedLight)
         }
       }
     },
@@ -626,14 +613,14 @@ fun PrivacyPolicyDialog(
         item {
           Text(
             "Arshad Collection™ Privacy Commitment",
-            color = Color.White,
+            color = PureBlack,
             fontWeight = FontWeight.Bold,
             fontSize = 14.sp
           )
           Spacer(modifier = Modifier.height(4.dp))
           Text(
             "Your privacy and trust are paramount to Arshad Ahmed and the Arshad Collection team. This policy explains transparently how your personal and transactional information is collected, safeguarded, and processed.",
-            color = TextSecondaryDark,
+            color = TextSecondaryLight,
             fontSize = 12.sp,
             lineHeight = 17.sp
           )
@@ -693,7 +680,7 @@ fun PrivacyPolicyDialog(
         onClick = onDismiss,
         colors = ButtonDefaults.buttonColors(
           containerColor = GoldPrimary,
-          contentColor = BlackMain
+          contentColor = PureBlack
         )
       ) {
         Text("Understood", fontWeight = FontWeight.Bold)
@@ -708,8 +695,6 @@ fun PrivacyPolicyDialog(
 @Composable
 fun AccountDeletionDialog(
   userEmail: String,
-  firebaseAuthState: FirebaseAuthBridgeState = FirebaseAuthBridgeState.SignedOut,
-  onFirebaseAuthCompleted: (() -> Unit)? = null,
   onDismiss: () -> Unit,
   onConfirmDeletion: (reason: String) -> Unit
 ) {
@@ -718,7 +703,11 @@ fun AccountDeletionDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    containerColor = BlackSurface,
+    containerColor = PureWhite,
+    modifier = Modifier
+      .fillMaxWidth(0.92f)
+      .widthIn(max = 520.dp),
+    properties = DialogProperties(usePlatformDefaultWidth = false),
     title = {
       Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -729,65 +718,67 @@ fun AccountDeletionDialog(
       }
     },
     text = {
-      Column(
+      LazyColumn(
         verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(max = 460.dp)
       ) {
-        Text(
-          "Are you sure you want to request deletion of your account ($userEmail)?",
-          color = Color.White,
-          fontWeight = FontWeight.Bold,
-          fontSize = 13.sp
-        )
+        item {
+          Text(
+            "Are you sure you want to request deletion of your account ($userEmail)?",
+            color = PureBlack,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp
+          )
+        }
 
-        Card(
-          colors = CardDefaults.cardColors(containerColor = BlackCard),
-          border = androidx.compose.foundation.BorderStroke(1.dp, RedDiscount.copy(alpha = 0.4f))
-        ) {
-          Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("What will happen:", color = RedDiscount, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text("• Your login credentials and customer profile will be permanently erased upon review.", color = TextSecondaryDark, fontSize = 11.sp)
-            Text("• Your deletion request will be submitted to the Arshad Collection management team with status 'Pending Review'.", color = TextSecondaryDark, fontSize = 11.sp)
-            Text("• Statutory Retention: Completed order receipts and tax audit ledgers are archived as required by commercial law.", color = TextMutedDark, fontSize = 10.sp)
+        item {
+          Card(
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF2F2)),
+            border = androidx.compose.foundation.BorderStroke(1.dp, RedDiscount.copy(alpha = 0.4f))
+          ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text("What will happen:", color = RedDiscount, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+              Text("• Your login credentials and customer profile will be permanently erased upon review.", color = TextSecondaryLight, fontSize = 11.sp)
+              Text("• Your deletion request will be submitted to the Arshad Collection management team with status 'Pending Review'.", color = TextSecondaryLight, fontSize = 11.sp)
+              Text("• Statutory Retention: Completed order receipts and tax audit ledgers are archived as required by commercial law.", color = TextMutedLight, fontSize = 10.sp)
+            }
           }
         }
 
-        if (onFirebaseAuthCompleted != null) {
-          FirebaseGoogleAuthBanner(
-            firebaseAuthState = firebaseAuthState,
-            requireAdminPrivileges = false,
-            onAuthCompleted = onFirebaseAuthCompleted,
-            buttonTestTag = "deletion_dialog_google_auth_button",
-            compact = true
+        item {
+          OutlinedTextField(
+            value = reasonText,
+            onValueChange = { reasonText = it },
+            label = { Text("Reason for deletion (Optional)") },
+            placeholder = { Text("e.g. No longer shopping, duplicate account") },
+            modifier = Modifier
+              .fillMaxWidth()
+              .defaultMinSize(minHeight = 96.dp),
+            maxLines = 4
           )
         }
 
-        OutlinedTextField(
-          value = reasonText,
-          onValueChange = { reasonText = it },
-          label = { Text("Reason for deletion (Optional)") },
-          placeholder = { Text("e.g. No longer shopping, duplicate account") },
-          modifier = Modifier.fillMaxWidth(),
-          minLines = 2
-        )
-
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier
-            .fillMaxWidth()
-            .clickable { confirmedChecked = !confirmedChecked }
-        ) {
-          Checkbox(
-            checked = confirmedChecked,
-            onCheckedChange = { confirmedChecked = it },
-            colors = CheckboxDefaults.colors(checkedColor = RedDiscount)
-          )
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            "I understand the consequences and confirm my deletion request.",
-            color = Color.White,
-            fontSize = 11.sp
-          )
+        item {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable { confirmedChecked = !confirmedChecked }
+          ) {
+            Checkbox(
+              checked = confirmedChecked,
+              onCheckedChange = { confirmedChecked = it },
+              colors = CheckboxDefaults.colors(checkedColor = RedDiscount)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              "I understand the consequences and confirm my deletion request.",
+              color = PureBlack,
+              fontSize = 11.sp
+            )
+          }
         }
       }
     },
@@ -802,7 +793,7 @@ fun AccountDeletionDialog(
         colors = ButtonDefaults.buttonColors(
           containerColor = RedDiscount,
           contentColor = Color.White,
-          disabledContainerColor = BlackSurfaceVariant
+          disabledContainerColor = LightSurfaceVariant
         )
       ) {
         Text("Submit Deletion Request", fontWeight = FontWeight.Bold)
@@ -811,7 +802,8 @@ fun AccountDeletionDialog(
     dismissButton = {
       OutlinedButton(
         onClick = onDismiss,
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = PureBlack),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder)
       ) {
         Text("Cancel")
       }
@@ -831,9 +823,9 @@ fun AccountDeletionStatusBanner(
     modifier = modifier.fillMaxWidth(),
     colors = CardDefaults.cardColors(
       containerColor = when (request.status) {
-        "COMPLETED" -> GreenStock.copy(alpha = 0.15f)
-        "APPROVED" -> GoldPrimary.copy(alpha = 0.15f)
-        else -> OrangeWarning.copy(alpha = 0.15f)
+        "COMPLETED" -> Color(0xFFECFDF5)
+        "APPROVED" -> LightGoldTint
+        else -> Color(0xFFFFF7ED)
       }
     ),
     border = androidx.compose.foundation.BorderStroke(
@@ -861,8 +853,8 @@ fun AccountDeletionStatusBanner(
         },
         contentDescription = null,
         tint = when (request.status) {
-          "COMPLETED" -> GreenStock
-          "APPROVED" -> GoldPrimary
+          "COMPLETED" -> Color(0xFF065F46)
+          "APPROVED" -> GoldDark
           else -> OrangeWarning
         },
         modifier = Modifier.size(24.dp)
@@ -876,7 +868,7 @@ fun AccountDeletionStatusBanner(
             else -> "Deletion Request: Pending Review"
           },
           fontWeight = FontWeight.Bold,
-          color = Color.White,
+          color = PureBlack,
           fontSize = 13.sp
         )
         Text(
@@ -885,7 +877,7 @@ fun AccountDeletionStatusBanner(
             "APPROVED" -> "The Arshad Collection team has verified and approved your request."
             else -> "Your request is being reviewed by the Arshad Collection verification team."
           },
-          color = TextSecondaryDark,
+          color = TextSecondaryLight,
           fontSize = 11.sp
         )
       }
@@ -894,7 +886,7 @@ fun AccountDeletionStatusBanner(
 }
 
 /**
- * Change Admin / User Password Dialog
+ * Change User Password Dialog
  */
 @Composable
 fun ChangePasswordDialog(
@@ -908,14 +900,14 @@ fun ChangePasswordDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    containerColor = BlackSurface,
+    containerColor = PureWhite,
     title = {
       Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
       ) {
         Icon(Icons.Default.LockReset, contentDescription = null, tint = GoldPrimary)
-        Text("Change Password", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text("Change Password", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 18.sp)
       }
     },
     text = {
@@ -968,13 +960,17 @@ fun ChangePasswordDialog(
           errorMsg = null
           onChangePassword(oldPassword, newPassword)
         },
-        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = BlackMain)
+        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary, contentColor = PureBlack)
       ) {
         Text("Update Password", fontWeight = FontWeight.Bold)
       }
     },
     dismissButton = {
-      OutlinedButton(onClick = onDismiss, colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)) {
+      OutlinedButton(
+        onClick = onDismiss,
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = PureBlack),
+        border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder)
+      ) {
         Text("Cancel")
       }
     }
@@ -988,8 +984,8 @@ fun PolicyPointCard(
   description: String
 ) {
   Card(
-    colors = CardDefaults.cardColors(containerColor = BlackCard),
-    border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+    colors = CardDefaults.cardColors(containerColor = LightSurfaceVariant),
+    border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
     modifier = Modifier.fillMaxWidth()
   ) {
     Row(
@@ -997,17 +993,18 @@ fun PolicyPointCard(
       horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
       Surface(
-        color = GoldPrimary.copy(alpha = 0.15f),
+        color = LightGoldTint,
         shape = RoundedCornerShape(6.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f)),
         modifier = Modifier.size(24.dp)
       ) {
         Box(contentAlignment = Alignment.Center) {
-          Text(number, color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+          Text(number, color = GoldDark, fontWeight = FontWeight.Bold, fontSize = 12.sp)
         }
       }
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        Text(description, color = TextSecondaryDark, fontSize = 12.sp, lineHeight = 17.sp)
+        Text(title, color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(description, color = TextSecondaryLight, fontSize = 12.sp, lineHeight = 17.sp)
       }
     }
   }
@@ -1015,17 +1012,17 @@ fun PolicyPointCard(
 
 @Composable
 fun StatusBadge(status: String) {
-  val (color, text) = when (status.uppercase()) {
-    "APPROVED" -> Pair(GreenStock, "Approved")
-    "COMPLETED" -> Pair(GreenStock, "Completed")
-    "REJECTED" -> Pair(RedDiscount, "Rejected")
-    else -> Pair(GoldPrimary, "Pending Review")
+  val (color, bgColor, text) = when (status.uppercase()) {
+    "APPROVED" -> Triple(Color(0xFF065F46), Color(0xFFECFDF5), "Approved")
+    "COMPLETED" -> Triple(Color(0xFF065F46), Color(0xFFECFDF5), "Completed")
+    "REJECTED" -> Triple(RedDiscount, Color(0xFFFEF2F2), "Rejected")
+    else -> Triple(GoldDark, LightGoldTint, "Pending Review")
   }
 
   Surface(
-    color = color.copy(alpha = 0.2f),
+    color = bgColor,
     shape = RoundedCornerShape(4.dp),
-    border = androidx.compose.foundation.BorderStroke(1.dp, color)
+    border = androidx.compose.foundation.BorderStroke(1.dp, color.copy(alpha = 0.6f))
   ) {
     Text(
       text = text,

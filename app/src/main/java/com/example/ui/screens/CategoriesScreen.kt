@@ -37,6 +37,7 @@ import com.example.ui.components.CategoryCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ProductCard
 import com.example.ui.components.ProductImageView
+import com.example.ui.components.categoryIconFor
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.ShopViewModel
 
@@ -52,8 +53,6 @@ fun CategoriesScreen(
 
   var selectedCategory by remember(categories) { mutableStateOf(categories.firstOrNull()) }
   var selectedSubcategory by remember { mutableStateOf<String?>(null) }
-
-  val context = LocalContext.current
 
   // Filter products by selected category and optional subcategory
   val displayedProducts = remember(selectedCategory, selectedSubcategory, allProducts) {
@@ -71,18 +70,18 @@ fun CategoriesScreen(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .background(MaterialTheme.colorScheme.background)
+      .background(PureWhite)
   ) {
     // 1. Horizontal Category Selector Bar
     LazyRow(
       modifier = Modifier
         .fillMaxWidth()
-        .background(BlackSurface)
+        .background(PureWhite)
         .padding(vertical = 12.dp),
       contentPadding = PaddingValues(horizontal = 16.dp),
       horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-      // All Categories Chip
+      // All Categories Chip (4-square Grid icon matching website)
       item {
         val isAllSelected = selectedCategory == null
         Surface(
@@ -91,10 +90,10 @@ fun CategoriesScreen(
             selectedSubcategory = null
           },
           shape = RoundedCornerShape(20.dp),
-          color = if (isAllSelected) GoldPrimary else BlackSurfaceVariant,
+          color = if (isAllSelected) GoldPrimary else LightSurfaceVariant,
           border = androidx.compose.foundation.BorderStroke(
             1.dp,
-            if (isAllSelected) GoldPrimary else BlackCardBorder
+            if (isAllSelected) GoldPrimary else LightCardBorder
           )
         ) {
           Row(
@@ -103,16 +102,16 @@ fun CategoriesScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
           ) {
             Icon(
-              imageVector = Icons.Default.Category,
+              imageVector = Icons.Filled.GridView,
               contentDescription = null,
-              tint = if (isAllSelected) BlackMain else GoldPrimary,
+              tint = if (isAllSelected) PureBlack else GoldPrimary,
               modifier = Modifier.size(18.dp)
             )
             Text(
               text = "All Categories",
               style = MaterialTheme.typography.labelMedium,
               fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.Medium,
-              color = if (isAllSelected) BlackMain else Color.White,
+              color = PureBlack,
               maxLines = 1,
               softWrap = false
             )
@@ -122,6 +121,9 @@ fun CategoriesScreen(
 
       items(categories) { category ->
         val isSelected = selectedCategory?.id == category.id
+        val catIcon = remember(category.id, category.name) {
+          categoryIconFor(category.id, category.name)
+        }
 
         Surface(
           onClick = {
@@ -129,10 +131,10 @@ fun CategoriesScreen(
             selectedSubcategory = null
           },
           shape = RoundedCornerShape(20.dp),
-          color = if (isSelected) GoldPrimary else BlackSurfaceVariant,
+          color = if (isSelected) GoldPrimary else PureWhite,
           border = androidx.compose.foundation.BorderStroke(
             1.dp,
-            if (isSelected) GoldPrimary else BlackCardBorder
+            if (isSelected) GoldPrimary else LightCardBorder
           )
         ) {
           Row(
@@ -144,14 +146,14 @@ fun CategoriesScreen(
               modifier = Modifier
                 .size(24.dp)
                 .clip(CircleShape)
-                .background(BlackSurface),
+                .background(if (isSelected) PureWhite.copy(alpha = 0.85f) else LightGoldTint),
               contentAlignment = Alignment.Center
             ) {
-              ProductImageView(
-                imageSource = category.imageResName,
-                contentDescription = category.name,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
+              Icon(
+                imageVector = catIcon,
+                contentDescription = null,
+                tint = if (isSelected) PureBlack else GoldDark,
+                modifier = Modifier.size(14.dp)
               )
             }
 
@@ -159,7 +161,7 @@ fun CategoriesScreen(
               text = category.name,
               style = MaterialTheme.typography.labelMedium,
               fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-              color = if (isSelected) BlackMain else Color.White,
+              color = PureBlack,
               maxLines = 1,
               softWrap = false
             )
@@ -167,6 +169,8 @@ fun CategoriesScreen(
         }
       }
     }
+
+    HorizontalDivider(color = LightDivider, thickness = 1.dp)
 
     // 2. Main Content: Either Category Cards Grid (when All is selected) or Products in Selected Category
     if (selectedCategory == null) {
@@ -186,12 +190,13 @@ fun CategoriesScreen(
             text = "Browse Collections (${categories.size})",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = Color.White
+            color = PureBlack
           )
           Text(
             text = "Style • Quality • Trust",
             style = MaterialTheme.typography.labelSmall,
-            color = GoldPrimary
+            color = GoldPrimary,
+            fontWeight = FontWeight.SemiBold
           )
         }
 
@@ -221,7 +226,7 @@ fun CategoriesScreen(
         LazyRow(
           modifier = Modifier
             .fillMaxWidth()
-            .background(BlackSurfaceVariant.copy(alpha = 0.5f))
+            .background(LightSurfaceVariant)
             .padding(vertical = 8.dp),
           contentPadding = PaddingValues(horizontal = 16.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -232,10 +237,16 @@ fun CategoriesScreen(
               onClick = { selectedSubcategory = null },
               label = { Text("All ${selectedCategory?.name ?: ""}") },
               colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = GoldPrimary.copy(alpha = 0.2f),
-                selectedLabelColor = GoldPrimary,
-                containerColor = BlackSurface,
-                labelColor = TextSecondaryDark
+                selectedContainerColor = GoldPrimary,
+                selectedLabelColor = PureBlack,
+                containerColor = PureWhite,
+                labelColor = PureBlack
+              ),
+              border = FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = selectedSubcategory == null,
+                borderColor = LightCardBorder,
+                selectedBorderColor = GoldPrimary
               )
             )
           }
@@ -249,10 +260,16 @@ fun CategoriesScreen(
               },
               label = { Text(subcat) },
               colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = GoldPrimary.copy(alpha = 0.2f),
-                selectedLabelColor = GoldPrimary,
-                containerColor = BlackSurface,
-                labelColor = TextSecondaryDark
+                selectedContainerColor = GoldPrimary,
+                selectedLabelColor = PureBlack,
+                containerColor = PureWhite,
+                labelColor = PureBlack
+              ),
+              border = FilterChipDefaults.filterChipBorder(
+                enabled = true,
+                selected = isSelected,
+                borderColor = LightCardBorder,
+                selectedBorderColor = GoldPrimary
               )
             )
           }
@@ -275,7 +292,7 @@ fun CategoriesScreen(
             text = "${selectedCategory?.name ?: "Products"} (${displayedProducts.size})",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = Color.White
+            color = PureBlack
           )
         }
 
@@ -283,7 +300,7 @@ fun CategoriesScreen(
           text = "All Collections",
           style = MaterialTheme.typography.labelSmall,
           color = GoldPrimary,
-          fontWeight = FontWeight.SemiBold,
+          fontWeight = FontWeight.Bold,
           modifier = Modifier.clickable {
             selectedCategory = null
             selectedSubcategory = null
@@ -294,7 +311,7 @@ fun CategoriesScreen(
       // Products Grid
       if (displayedProducts.isEmpty()) {
         EmptyStateView(
-          icon = Icons.Default.Category,
+          icon = Icons.Filled.GridView,
           title = "No Products in this Category",
           subtitle = "We are constantly adding new items to Arshad Collection.",
           actionText = "Explore All Categories",

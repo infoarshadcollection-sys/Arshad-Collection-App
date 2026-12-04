@@ -63,6 +63,7 @@ fun CheckoutScreen(
   var cityDropdownExpanded by remember { mutableStateOf(false) }
 
   Scaffold(
+    containerColor = PureWhite,
     topBar = {
       ArshadTopBar(
         title = "Checkout",
@@ -72,9 +73,9 @@ fun CheckoutScreen(
     },
     bottomBar = {
       Surface(
-        color = BlackSurface,
-        shadowElevation = 8.dp,
-        border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+        color = PureWhite,
+        shadowElevation = 6.dp,
+        border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
         modifier = Modifier.fillMaxWidth()
       ) {
         Column(
@@ -102,11 +103,11 @@ fun CheckoutScreen(
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
               containerColor = GoldPrimary,
-              contentColor = BlackMain
+              contentColor = PureBlack
             )
           ) {
             if (isPlacingOrder) {
-              CircularProgressIndicator(color = BlackMain, modifier = Modifier.size(22.dp))
+              CircularProgressIndicator(color = PureBlack, modifier = Modifier.size(22.dp))
               Spacer(modifier = Modifier.width(8.dp))
               Text("Placing Order...", fontWeight = FontWeight.Bold)
             } else {
@@ -124,7 +125,7 @@ fun CheckoutScreen(
     LazyColumn(
       modifier = Modifier
         .fillMaxSize()
-        .background(MaterialTheme.colorScheme.background)
+        .background(PureWhite)
         .padding(paddingValues),
       contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -133,8 +134,8 @@ fun CheckoutScreen(
       item {
         Card(
           modifier = Modifier.fillMaxWidth(),
-          colors = CardDefaults.cardColors(containerColor = BlackCard),
-          border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+          colors = CardDefaults.cardColors(containerColor = PureWhite),
+          border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
           shape = RoundedCornerShape(12.dp)
         ) {
           Column(
@@ -146,10 +147,10 @@ fun CheckoutScreen(
               horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
               Icon(imageVector = Icons.Default.Person, contentDescription = null, tint = GoldPrimary)
-              Text("Customer & Contact Information", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+              Text("Customer & Contact Information", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
             }
 
-            Divider(color = BlackDivider)
+            HorizontalDivider(color = LightDivider)
 
             OutlinedTextField(
               value = checkoutForm.fullName,
@@ -185,8 +186,8 @@ fun CheckoutScreen(
       item {
         Card(
           modifier = Modifier.fillMaxWidth(),
-          colors = CardDefaults.cardColors(containerColor = BlackCard),
-          border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+          colors = CardDefaults.cardColors(containerColor = PureWhite),
+          border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
           shape = RoundedCornerShape(12.dp)
         ) {
           Column(
@@ -198,10 +199,10 @@ fun CheckoutScreen(
               horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
               Icon(imageVector = Icons.Default.LocationOn, contentDescription = null, tint = GoldPrimary)
-              Text("Shipping Address (Pakistan)", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+              Text("Shipping Address (Pakistan)", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
             }
 
-            Divider(color = BlackDivider)
+            HorizontalDivider(color = LightDivider)
 
             // City Picker Dropdown
             Box(modifier = Modifier.fillMaxWidth()) {
@@ -223,11 +224,11 @@ fun CheckoutScreen(
               DropdownMenu(
                 expanded = cityDropdownExpanded,
                 onDismissRequest = { cityDropdownExpanded = false },
-                modifier = Modifier.background(BlackSurface)
+                modifier = Modifier.background(PureWhite)
               ) {
                 pakistaniCities.forEach { city ->
                   DropdownMenuItem(
-                    text = { Text(city, color = Color.White) },
+                    text = { Text(city, color = PureBlack) },
                     onClick = {
                       viewModel.checkoutForm.value = checkoutForm.copy(city = city)
                       cityDropdownExpanded = false
@@ -271,8 +272,8 @@ fun CheckoutScreen(
       item {
         Card(
           modifier = Modifier.fillMaxWidth(),
-          colors = CardDefaults.cardColors(containerColor = BlackCard),
-          border = androidx.compose.foundation.BorderStroke(1.dp, if (checkoutForm.isGift) GoldPrimary else BlackCardBorder),
+          colors = CardDefaults.cardColors(containerColor = PureWhite),
+          border = androidx.compose.foundation.BorderStroke(1.dp, if (checkoutForm.isGift) GoldPrimary else LightCardBorder),
           shape = RoundedCornerShape(12.dp)
         ) {
           Column(
@@ -289,17 +290,17 @@ fun CheckoutScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
               ) {
                 Icon(Icons.Outlined.CardGiftcard, contentDescription = null, tint = GoldPrimary)
-                Text("This order is a gift 🎁", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("This order is a gift 🎁", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 14.sp)
               }
               Switch(
                 checked = checkoutForm.isGift,
                 onCheckedChange = { viewModel.checkoutForm.value = checkoutForm.copy(isGift = it) },
-                colors = SwitchDefaults.colors(checkedThumbColor = GoldPrimary, checkedTrackColor = GoldPrimary.copy(alpha = 0.3f))
+                colors = SwitchDefaults.colors(checkedThumbColor = PureWhite, checkedTrackColor = GoldPrimary)
               )
             }
 
             if (checkoutForm.isGift) {
-              Divider(color = BlackDivider)
+              HorizontalDivider(color = LightDivider)
 
               OutlinedTextField(
                 value = checkoutForm.giftRecipientName,
@@ -324,8 +325,8 @@ fun CheckoutScreen(
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 Column(modifier = Modifier.weight(1f)) {
-                  Text("Luxury Gold Gift Packaging (+Rs. 150)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                  Text("Premium Arshad Collection box with gold satin ribbon", color = TextSecondaryDark, fontSize = 11.sp)
+                  Text("Luxury Gold Gift Packaging (+Rs. 150)", color = PureBlack, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                  Text("Premium Arshad Collection box with gold satin ribbon", color = TextSecondaryLight, fontSize = 11.sp)
                 }
                 Checkbox(
                   checked = checkoutForm.luxuryGiftWrap,
@@ -340,8 +341,8 @@ fun CheckoutScreen(
                 verticalAlignment = Alignment.CenterVertically
               ) {
                 Column(modifier = Modifier.weight(1f)) {
-                  Text("Hide Prices on Packing Slip", color = Color.White, fontSize = 13.sp)
-                  Text("Ensure package arrives without retail cost displayed", color = TextMutedDark, fontSize = 11.sp)
+                  Text("Hide Prices on Packing Slip", color = PureBlack, fontSize = 13.sp)
+                  Text("Ensure package arrives without retail cost displayed", color = TextMutedLight, fontSize = 11.sp)
                 }
                 Checkbox(
                   checked = checkoutForm.hidePricesOnPackingSlip,
@@ -358,8 +359,8 @@ fun CheckoutScreen(
       item {
         Card(
           modifier = Modifier.fillMaxWidth(),
-          colors = CardDefaults.cardColors(containerColor = BlackCard),
-          border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+          colors = CardDefaults.cardColors(containerColor = PureWhite),
+          border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
           shape = RoundedCornerShape(12.dp)
         ) {
           Column(
@@ -371,10 +372,10 @@ fun CheckoutScreen(
               horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
               Icon(imageVector = Icons.Default.Payment, contentDescription = null, tint = GoldPrimary)
-              Text("Payment Method", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+              Text("Payment Method", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
             }
 
-            Divider(color = BlackDivider)
+            HorizontalDivider(color = LightDivider)
 
             val hasAnyGateway = appSettings.isCodEnabled ||
               appSettings.isBankTransferEnabled ||
@@ -454,10 +455,10 @@ fun CheckoutScreen(
           modifier = Modifier
             .fillMaxWidth()
             .testTag("spin_coupon_card"),
-          colors = CardDefaults.cardColors(containerColor = BlackCard),
+          colors = CardDefaults.cardColors(containerColor = PureWhite),
           border = androidx.compose.foundation.BorderStroke(
             1.dp,
-            if (appliedSpinCoupon != null) GoldPrimary else BlackCardBorder
+            if (appliedSpinCoupon != null) GoldPrimary else LightCardBorder
           ),
           shape = RoundedCornerShape(12.dp)
         ) {
@@ -470,15 +471,15 @@ fun CheckoutScreen(
               horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
               Icon(imageVector = Icons.Outlined.CardGiftcard, contentDescription = null, tint = GoldPrimary)
-              Text("Spin & Win coupon", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+              Text("Spin & Win coupon", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
             }
 
-            Divider(color = BlackDivider)
+            HorizontalDivider(color = LightDivider)
 
             val activeSpin = appliedSpinCoupon
             if (activeSpin != null) {
               Surface(
-                color = GoldPrimary.copy(alpha = 0.14f),
+                color = LightGoldTint,
                 shape = RoundedCornerShape(8.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary),
                 modifier = Modifier
@@ -497,11 +498,11 @@ fun CheckoutScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                   ) {
-                    Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
+                    Icon(imageVector = Icons.Default.CheckCircle, contentDescription = null, tint = GoldDark, modifier = Modifier.size(18.dp))
                     Column {
                       Text(
                         text = "Code '${activeSpin.code}' applied",
-                        color = Color.White,
+                        color = PureBlack,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp
                       )
@@ -511,7 +512,7 @@ fun CheckoutScreen(
                         } else {
                           "Product discount: - ${CurrencyFormatter.format(activeSpin.discount)}"
                         },
-                        color = GreenStock,
+                        color = Color(0xFF065F46),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
                       )
@@ -544,7 +545,7 @@ fun CheckoutScreen(
                       viewModel.spinCouponErrorMessage.value = null
                     }
                   },
-                  placeholder = { Text("Enter Spin & Win coupon", fontSize = 13.sp) },
+                  placeholder = { Text("Enter Spin & Win coupon", fontSize = 13.sp, color = TextMutedLight) },
                   singleLine = true,
                   enabled = !isSpinCouponValidating,
                   modifier = Modifier
@@ -553,11 +554,11 @@ fun CheckoutScreen(
                   shape = RoundedCornerShape(8.dp),
                   colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = GoldPrimary,
-                    unfocusedBorderColor = BlackCardBorder,
-                    focusedContainerColor = BlackSurfaceVariant,
-                    unfocusedContainerColor = BlackSurfaceVariant,
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White
+                    unfocusedBorderColor = LightCardBorder,
+                    focusedContainerColor = LightSurfaceVariant,
+                    unfocusedContainerColor = LightSurfaceVariant,
+                    focusedTextColor = PureBlack,
+                    unfocusedTextColor = PureBlack
                   )
                 )
 
@@ -567,14 +568,14 @@ fun CheckoutScreen(
                   shape = RoundedCornerShape(8.dp),
                   colors = ButtonDefaults.buttonColors(
                     containerColor = GoldPrimary,
-                    contentColor = BlackMain
+                    contentColor = PureBlack
                   ),
                   modifier = Modifier
                     .height(52.dp)
                     .testTag("spin_coupon_apply_button")
                 ) {
                   if (isSpinCouponValidating) {
-                    CircularProgressIndicator(color = BlackMain, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    CircularProgressIndicator(color = PureBlack, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                   } else {
                     Text("Apply", fontWeight = FontWeight.Bold)
                   }
@@ -584,7 +585,7 @@ fun CheckoutScreen(
               if (appliedStandardCoupon.isNotBlank()) {
                 Text(
                   text = "Standard voucher '$appliedStandardCoupon' is currently applied. Applying a Spin & Win coupon replaces it (one coupon per order).",
-                  color = TextSecondaryDark,
+                  color = TextSecondaryLight,
                   fontSize = 11.sp
                 )
               }
@@ -607,15 +608,15 @@ fun CheckoutScreen(
       item {
         Card(
           modifier = Modifier.fillMaxWidth(),
-          colors = CardDefaults.cardColors(containerColor = BlackCard),
-          border = androidx.compose.foundation.BorderStroke(1.dp, BlackCardBorder),
+          colors = CardDefaults.cardColors(containerColor = PureWhite),
+          border = androidx.compose.foundation.BorderStroke(1.dp, LightCardBorder),
           shape = RoundedCornerShape(12.dp)
         ) {
           Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
           ) {
-            Text("Order Breakdown (${cartItems.size} items)", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+            Text("Order Breakdown (${cartItems.size} items)", color = PureBlack, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
 
             cartItems.forEach { item ->
               Row(
@@ -627,7 +628,7 @@ fun CheckoutScreen(
                   modifier = Modifier
                     .size(44.dp)
                     .clip(RoundedCornerShape(6.dp))
-                    .background(BlackSurfaceVariant)
+                    .background(LightSurfaceVariant)
                 ) {
                   ProductImageView(
                     imageSource = item.product.images.firstOrNull() ?: "",
@@ -636,14 +637,14 @@ fun CheckoutScreen(
                   )
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                  Text(item.product.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                  Text("Qty: ${item.quantity} • ${item.selectedSize.ifBlank { "Standard" }}", color = TextSecondaryDark, fontSize = 11.sp)
+                  Text(item.product.name, color = PureBlack, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                  Text("Qty: ${item.quantity} • ${item.selectedSize.ifBlank { "Standard" }}", color = TextSecondaryLight, fontSize = 11.sp)
                 }
-                Text(CurrencyFormatter.format(item.itemTotal), color = GoldPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(CurrencyFormatter.format(item.itemTotal), color = PureBlack, fontSize = 12.sp, fontWeight = FontWeight.Bold)
               }
             }
 
-            Divider(color = BlackDivider)
+            HorizontalDivider(color = LightDivider)
 
             SummaryRow("Subtotal", CurrencyFormatter.format(cartSummary.subtotal))
             if (cartSummary.discount > 0) {
@@ -652,26 +653,26 @@ fun CheckoutScreen(
               } else {
                 "Coupon Discount"
               }
-              SummaryRow(discountLabel, "- ${CurrencyFormatter.format(cartSummary.discount)}", valueColor = GreenStock)
+              SummaryRow(discountLabel, "- ${CurrencyFormatter.format(cartSummary.discount)}", valueColor = Color(0xFF065F46))
             }
             if (cartSummary.giftWrapFee > 0) {
-              SummaryRow("Luxury Gift Wrapping", "+ ${CurrencyFormatter.format(cartSummary.giftWrapFee)}", valueColor = GoldLight)
+              SummaryRow("Luxury Gift Wrapping", "+ ${CurrencyFormatter.format(cartSummary.giftWrapFee)}", valueColor = GoldDark)
             }
             val deliveryLabelValue = when {
               appliedSpinCoupon?.isFreeDelivery == true && cartSummary.deliveryFee == 0.0 -> "FREE (Spin & Win)"
               cartSummary.deliveryFee == 0.0 -> "FREE"
               else -> CurrencyFormatter.format(cartSummary.deliveryFee)
             }
-            SummaryRow("Delivery Fee", deliveryLabelValue, valueColor = if (cartSummary.deliveryFee == 0.0) GreenStock else Color.White)
+            SummaryRow("Delivery Fee", deliveryLabelValue, valueColor = if (cartSummary.deliveryFee == 0.0) Color(0xFF065F46) else PureBlack)
 
-            Divider(color = BlackDivider)
+            HorizontalDivider(color = LightDivider)
 
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween
             ) {
-              Text("Total Payable", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-              Text(CurrencyFormatter.format(cartSummary.grandTotal), color = GoldPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+              Text("Total Payable", color = PureBlack, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+              Text(CurrencyFormatter.format(cartSummary.grandTotal), color = GoldDark, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
             }
           }
         }
@@ -691,8 +692,8 @@ fun PaymentOptionRow(
   Surface(
     onClick = onSelect,
     shape = RoundedCornerShape(8.dp),
-    color = if (isSelected) GoldPrimary.copy(alpha = 0.12f) else BlackSurfaceVariant,
-    border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) GoldPrimary else BlackCardBorder),
+    color = if (isSelected) LightGoldTint else LightSurfaceVariant,
+    border = androidx.compose.foundation.BorderStroke(1.dp, if (isSelected) GoldPrimary else LightCardBorder),
     modifier = modifier.fillMaxWidth()
   ) {
     Row(
@@ -705,13 +706,13 @@ fun PaymentOptionRow(
         onClick = onSelect,
         colors = RadioButtonDefaults.colors(
           selectedColor = GoldPrimary,
-          unselectedColor = TextSecondaryDark
+          unselectedColor = TextSecondaryLight
         )
       )
 
       Column {
-        Text(title, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
-        Text(subtitle, color = TextSecondaryDark, fontSize = 11.sp, lineHeight = 15.sp)
+        Text(title, fontWeight = FontWeight.Bold, color = PureBlack, fontSize = 13.sp)
+        Text(subtitle, color = TextSecondaryLight, fontSize = 11.sp, lineHeight = 15.sp)
       }
     }
   }

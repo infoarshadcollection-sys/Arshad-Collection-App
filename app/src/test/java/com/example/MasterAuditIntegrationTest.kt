@@ -7,25 +7,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.AppSettingsEntity
 import com.example.data.local.ArshadDatabase
 import com.example.data.local.CouponEntity
 import com.example.data.local.ProductEntity
-import com.example.data.local.SavedAddressEntity
-import com.example.data.local.UserEntity
 import com.example.data.model.AppSettings
 import com.example.data.model.CartItem
-import com.example.data.model.Coupon
-import com.example.data.model.CustomerOrder
 import com.example.data.model.DeliveryCalculator
-import com.example.data.model.DiscountType
-import com.example.data.model.OrderItem
-import com.example.data.model.OrderStatus
 import com.example.data.model.Product
-import com.example.data.model.User
 import com.example.data.repository.ArshadRepository
 import com.example.data.supabase.SupabaseClient
 import com.example.data.supabase.SupabaseConfig
-import com.example.data.supabase.SupabaseMigrationSql
 import com.example.ui.viewmodel.ShopViewModel
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
@@ -55,13 +47,6 @@ class MasterAuditIntegrationTest {
   private lateinit var context: Application
   private lateinit var db: ArshadDatabase
   private lateinit var repository: ArshadRepository
-
-  private val adminUser = User(
-    uid = "ac_admin_master_official",
-    username = "arshad_admin",
-    email = "info@arshadcollection.store",
-    role = "admin"
-  )
 
   @Before
   fun setUp() {
@@ -234,8 +219,9 @@ class MasterAuditIntegrationTest {
   }
 
   @Test
-  fun `admin settings payment gateways persist and enabledPaymentMethods respects fallback`() = runBlocking {
-    val updated = AppSettings(
+  fun `store settings payment gateways persist and enabledPaymentMethods respects fallback`() = runBlocking {
+    val updated = AppSettingsEntity(
+      id = 1,
       defaultDeliveryFee = 250.0,
       freeDeliveryThreshold = 4000.0,
       isFreeDeliveryEnabled = true,
@@ -254,8 +240,7 @@ class MasterAuditIntegrationTest {
       paymentInstructions = "Send receipt via WhatsApp"
     )
 
-    val saveRes = repository.updateSettings(updated, actingUser = adminUser)
-    assertTrue(saveRes.isSuccess)
+    db.settingsDao().saveSettings(updated)
 
     val loaded = repository.appSettings.first()
     assertEquals(250.0, loaded.defaultDeliveryFee, 0.01)
@@ -315,18 +300,17 @@ class MasterAuditIntegrationTest {
       price = 2500.0,
       stock = 10
     )
-    repository.saveCoupon(
-      Coupon(
+    db.couponDao().insertCoupon(
+      CouponEntity(
         code = "AUDIT10",
-        discountType = DiscountType.PERCENTAGE,
+        discountType = "PERCENTAGE",
         discountValue = 10.0,
         minOrderAmount = 1000.0,
         maxDiscount = 300.0,
         expiryDate = "31 Dec 2030",
         usageLimit = 2,
         isActive = true
-      ),
-      actingUser = adminUser
+      )
     )
 
     val firstRes = repository.placeOrder(
@@ -464,66 +448,6 @@ class MasterAuditIntegrationTest {
   }
 
   @Test
-  fun `aggregateCustomerProfiles merges users addresses orders and remote profiles without admin or duplicates`() {
-    val users = listOf(
-      UserEntity(uid = "ac_admin_master_official", email = "info@arshadcollection.store", username = "admin", passwordHash = "h", salt = "s", role = "admin", createdAt = 100L),
-      UserEntity(uid = "cust_1", email = "zara@example.com", username = "Zara Khan", passwordHash = "h", salt = "s", role = "customer", createdAt = 200L)
-    )
-    val addresses = listOf(
-      SavedAddressEntity(userUid = "cust_1", fullName = "Zara Khan", phone = "03219876543", email = "zara@example.com", address = "Street 9", city = "Lahore", area = "Gulberg", updatedAt = 300L)
-    )
-    val orders = listOf(
-      CustomerOrder(
-        id = 1L,
-        orderNumber = "AC-261116-AAA111",
-        userId = "cust_1",
-        customerName = "Zara Khan",
-        phone = "03219876543",
-        email = "zara@example.com",
-        shippingAddress = "Street 9",
-        city = "Lahore",
-        area = "Gulberg",
-        items = listOf(OrderItem(1L, "Suit", "SKU1", quantity = 1, unitPrice = 3200.0)),
-        subtotal = 3200.0,
-        deliveryFee = 0.0,
-        total = 3200.0,
-        orderStatus = OrderStatus.DELIVERED,
-        createdAt = 500L
-      ),
-      CustomerOrder(
-        id = 2L,
-        orderNumber = "AC-261116-BBB222",
-        userId = "guest_user",
-        customerName = "Guest Buyer",
-        phone = "03331234567",
-        email = "",
-        shippingAddress = "Main Bazar",
-        city = "Mithi",
-        area = "City",
-        items = listOf(OrderItem(2L, "Kurta", "SKU2", quantity = 1, unitPrice = 1800.0)),
-        subtotal = 1800.0,
-        deliveryFee = 200.0,
-        total = 2000.0,
-        createdAt = 400L
-      )
-    )
-
-    val merged = ArshadRepository.aggregateCustomerProfiles(users, addresses, orders, emptyList())
-    assertEquals(2, merged.size)
-    assertFalse(merged.any { it.email.equals("info@arshadcollection.store", ignoreCase = true) })
-
-    val zara = merged.first { it.email == "zara@example.com" }
-    assertEquals("Lahore", zara.city)
-    assertEquals(1, zara.ordersCount)
-    assertEquals(3200.0, zara.totalSpent, 0.01)
-
-    val guest = merged.first { it.phone == "03331234567" }
-    assertEquals("Guest Buyer", guest.username)
-    assertEquals(1, guest.ordersCount)
-    assertEquals(2000.0, guest.totalSpent, 0.01)
-  }
-
-  @Test
   fun `SupabaseClient parses all 13 schema tables including payment gateways and CRM profiles`() = runBlocking {
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     server.createContext("/rest/v1/customer_profiles") { ex ->
@@ -600,17 +524,6 @@ class MasterAuditIntegrationTest {
       val reviews = client.fetchProductReviews().getOrThrow()
       assertEquals(1, reviews.size)
       assertEquals("Kamran", reviews[0].customerName)
-
-      // Verify all 13 tables exist in central migration schema map
-      assertEquals(
-        setOf(
-          "products", "categories", "banners", "flash_sales", "coupons",
-          "store_settings", "orders", "order_items", "notifications",
-          "return_exchange_requests", "account_deletion_requests",
-          "product_reviews", "customer_profiles"
-        ),
-        SupabaseMigrationSql.REQUIRED_TABLE_COLUMNS.keys
-      )
     } finally {
       server.stop(0)
     }

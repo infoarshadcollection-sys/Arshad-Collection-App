@@ -88,13 +88,13 @@ fun FloatingAiAssistantButton(
           brush = Brush.horizontalGradient(
             colors = listOf(
               GoldPrimary,
-              GoldDark,
-              GoldLight
+              GoldWarm,
+              GoldPrimary
             )
           ),
           shape = RoundedCornerShape(20.dp)
         )
-        .border(1.dp, GoldLight.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+        .border(1.dp, GoldLight, RoundedCornerShape(20.dp))
         .padding(horizontal = 12.dp, vertical = 8.dp),
       contentAlignment = Alignment.Center
     ) {
@@ -105,12 +105,12 @@ fun FloatingAiAssistantButton(
         Icon(
           imageVector = Icons.Default.AutoAwesome,
           contentDescription = "AI",
-          tint = BlackMain,
+          tint = PureBlack,
           modifier = Modifier.size(16.dp)
         )
         Text(
           text = "AI",
-          color = BlackMain,
+          color = PureBlack,
           fontWeight = FontWeight.ExtraBold,
           fontSize = 13.sp,
           letterSpacing = 0.5.sp
@@ -260,7 +260,7 @@ fun AiAssistantDialogContent(
             detectTapGestures { }
           },
         shape = RoundedCornerShape(20.dp),
-        color = BlackSurface,
+        color = PureWhite,
         border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.6f)),
         shadowElevation = 16.dp
       ) {
@@ -271,7 +271,7 @@ fun AiAssistantDialogContent(
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .background(BlackSurfaceVariant)
+            .background(LightSurfaceVariant)
             .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag("ai_chat_header"),
           verticalAlignment = Alignment.CenterVertically,
@@ -291,7 +291,7 @@ fun AiAssistantDialogContent(
               ) {
                 Text(
                   text = "Arshad AI Assistant",
-                  color = GoldPrimary,
+                  color = PureBlack,
                   fontWeight = FontWeight.Bold,
                   fontSize = 15.sp,
                   maxLines = 1,
@@ -301,12 +301,12 @@ fun AiAssistantDialogContent(
                   modifier = Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF00E676))
+                    .background(Color(0xFF059669))
                 )
               }
               Text(
                 text = "Stylist • 24/7 Support • Urdu / English",
-                color = TextSecondaryDark,
+                color = TextSecondaryLight,
                 fontSize = 11.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -322,7 +322,7 @@ fun AiAssistantDialogContent(
               Icon(
                 imageVector = Icons.Outlined.DeleteSweep,
                 contentDescription = "Clear Chat",
-                tint = TextSecondaryDark,
+                tint = TextSecondaryLight,
                 modifier = Modifier.size(20.dp)
               )
             }
@@ -336,14 +336,14 @@ fun AiAssistantDialogContent(
               Icon(
                 imageVector = Icons.Default.Close,
                 contentDescription = "Close",
-                tint = Color.White,
+                tint = PureBlack,
                 modifier = Modifier.size(20.dp)
               )
             }
           }
         }
 
-        HorizontalDivider(color = BlackDivider)
+        HorizontalDivider(color = LightDivider)
 
         // 2. SCROLLABLE CHAT MESSAGES AREA (Dynamically resizes with weight(1f) when keyboard opens/closes)
         LazyColumn(
@@ -398,7 +398,7 @@ fun AiAssistantDialogContent(
           Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             Text(
               text = "SUGGESTED QUESTIONS:",
-              color = TextSecondaryDark,
+              color = TextSecondaryLight,
               fontSize = 10.sp,
               fontWeight = FontWeight.Bold,
               modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
@@ -420,13 +420,13 @@ fun AiAssistantDialogContent(
                     Text(
                       text = prompt,
                       fontSize = 11.sp,
-                      color = if (isThinking) TextSecondaryDark else Color.White
+                      color = if (isThinking) TextMutedLight else PureBlack
                     )
                   },
                   colors = SuggestionChipDefaults.suggestionChipColors(
-                    containerColor = BlackSurfaceVariant
+                    containerColor = LightSurfaceVariant
                   ),
-                  border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f)),
+                  border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
                   shape = RoundedCornerShape(16.dp)
                 )
               }
@@ -434,13 +434,13 @@ fun AiAssistantDialogContent(
           }
         }
 
-        HorizontalDivider(color = BlackDivider)
+        HorizontalDivider(color = LightDivider)
 
         // 4. FIXED BOTTOM INPUT BAR (Always anchored above keyboard or system navigation bar)
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .background(BlackSurfaceVariant)
+            .background(LightSurfaceVariant)
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag("ai_chat_input_bar"),
           verticalAlignment = Alignment.CenterVertically,
@@ -462,7 +462,7 @@ fun AiAssistantDialogContent(
             Icon(
               imageVector = Icons.Default.Chat,
               contentDescription = "WhatsApp Care",
-              tint = Color(0xFF25D366),
+              tint = Color(0xFF15803D),
               modifier = Modifier.size(20.dp)
             )
           }
@@ -473,7 +473,7 @@ fun AiAssistantDialogContent(
             placeholder = {
               Text(
                 text = "Type in English, Urdu or Roman Urdu...",
-                color = TextSecondaryDark,
+                color = TextMutedLight,
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -485,12 +485,12 @@ fun AiAssistantDialogContent(
               .testTag("ai_chat_input_field"),
             shape = RoundedCornerShape(22.dp),
             colors = OutlinedTextFieldDefaults.colors(
-              focusedContainerColor = BlackCard,
-              unfocusedContainerColor = BlackCard,
+              focusedContainerColor = PureWhite,
+              unfocusedContainerColor = PureWhite,
               focusedBorderColor = GoldPrimary,
-              unfocusedBorderColor = BlackCardBorder,
-              focusedTextColor = Color.White,
-              unfocusedTextColor = Color.White,
+              unfocusedBorderColor = LightCardBorder,
+              focusedTextColor = PureBlack,
+              unfocusedTextColor = PureBlack,
               cursorColor = GoldPrimary
             ),
             singleLine = true,
@@ -519,14 +519,14 @@ fun AiAssistantDialogContent(
               .size(48.dp)
               .clip(CircleShape)
               .background(
-                if (textInput.isNotBlank() && !isThinking) GoldPrimary else BlackCardBorder
+                if (textInput.isNotBlank() && !isThinking) GoldPrimary else LightCardBorder
               )
               .testTag("ai_chat_send_button")
           ) {
             Icon(
               imageVector = Icons.AutoMirrored.Filled.Send,
               contentDescription = "Send",
-              tint = if (textInput.isNotBlank() && !isThinking) BlackMain else TextSecondaryDark,
+              tint = if (textInput.isNotBlank() && !isThinking) PureBlack else TextMutedLight,
               modifier = Modifier.size(20.dp)
             )
           }
@@ -574,9 +574,9 @@ fun ChatMessageBubble(
           bottomStart = if (isUser) 16.dp else 4.dp,
           bottomEnd = if (isUser) 4.dp else 16.dp
         ),
-        color = if (isUser) GoldPrimary else BlackSurfaceVariant,
+        color = if (isUser) GoldPrimary else LightSurfaceVariant,
         border = borderColor?.let { BorderStroke(1.dp, it) },
-        tonalElevation = 2.dp,
+        tonalElevation = 1.dp,
         modifier = Modifier
           .widthIn(max = 460.dp)
           .testTag("chat_bubble_${message.id}")
@@ -586,7 +586,7 @@ fun ChatMessageBubble(
         ) {
           Text(
             text = message.text,
-            color = if (isUser) BlackMain else Color.White,
+            color = PureBlack,
             fontSize = 13.5.sp,
             lineHeight = 19.sp,
             softWrap = true,
@@ -598,7 +598,7 @@ fun ChatMessageBubble(
           if (!isUser && message.isIncomplete) {
             Spacer(modifier = Modifier.height(8.dp))
             Surface(
-              color = RedDiscount.copy(alpha = 0.14f),
+              color = Color(0xFFFEF2F2),
               shape = RoundedCornerShape(8.dp),
               border = BorderStroke(1.dp, RedDiscount.copy(alpha = 0.5f)),
               modifier = Modifier
@@ -616,7 +616,7 @@ fun ChatMessageBubble(
                   Icon(
                     imageVector = Icons.Default.WarningAmber,
                     contentDescription = "Incomplete Response",
-                    tint = Color(0xFFFFB74D),
+                    tint = Color(0xFFC2410C),
                     modifier = Modifier.size(16.dp)
                   )
                   Text(
@@ -625,7 +625,7 @@ fun ChatMessageBubble(
                     } else {
                       "Response Interrupted"
                     },
-                    color = Color(0xFFFFB74D),
+                    color = Color(0xFFC2410C),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold
                   )
@@ -634,7 +634,7 @@ fun ChatMessageBubble(
                 if (message.errorNotice.isNotBlank()) {
                   Text(
                     text = message.errorNotice,
-                    color = Color.White.copy(alpha = 0.9f),
+                    color = PureBlack,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp
                   )
@@ -645,7 +645,7 @@ fun ChatMessageBubble(
                     onClick = onRetryClick,
                     shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, GoldPrimary),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldPrimary),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = GoldDark),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier
                       .fillMaxWidth()
@@ -674,7 +674,7 @@ fun ChatMessageBubble(
             Spacer(modifier = Modifier.height(10.dp))
             Text(
               text = "RECOMMENDED PRODUCTS:",
-              color = if (isUser) BlackMain else GoldPrimary,
+              color = if (isUser) PureBlack else GoldDark,
               fontSize = 10.sp,
               fontWeight = FontWeight.Bold
             )
@@ -726,7 +726,7 @@ fun ChatMessageBubble(
             if (!isUser && message.isStreaming) {
               Text(
                 text = "Generating...",
-                color = GoldPrimary,
+                color = GoldDark,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.SemiBold
               )
@@ -734,7 +734,7 @@ fun ChatMessageBubble(
             }
             Text(
               text = formattedTime,
-              color = if (isUser) BlackMain.copy(alpha = 0.6f) else TextSecondaryDark,
+              color = if (isUser) PureBlack.copy(alpha = 0.65f) else TextSecondaryLight,
               fontSize = 9.sp
             )
           }
@@ -762,8 +762,8 @@ fun AiProductMiniCard(
       .fillMaxWidth()
       .clip(RoundedCornerShape(8.dp))
       .clickable { onClick() },
-    color = BlackCard,
-    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f)),
+    color = PureWhite,
+    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
     shape = RoundedCornerShape(8.dp)
   ) {
     Row(
@@ -777,7 +777,7 @@ fun AiProductMiniCard(
         modifier = Modifier
           .size(46.dp)
           .clip(RoundedCornerShape(6.dp))
-          .background(BlackSurfaceVariant),
+          .background(LightSurfaceVariant),
         contentAlignment = Alignment.Center
       ) {
         if (imageResId != 0) {
@@ -794,7 +794,7 @@ fun AiProductMiniCard(
       Column(modifier = Modifier.weight(1f)) {
         Text(
           text = product.name,
-          color = Color.White,
+          color = PureBlack,
           fontSize = 12.sp,
           fontWeight = FontWeight.Bold,
           maxLines = 1,
@@ -806,14 +806,14 @@ fun AiProductMiniCard(
         ) {
           Text(
             text = CurrencyFormatter.format(product.currentPrice),
-            color = GoldPrimary,
+            color = GoldDark,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.ExtraBold
           )
           if (product.isInStock) {
             Text(
               text = "• In Stock",
-              color = Color(0xFF00E676),
+              color = Color(0xFF065F46),
               fontSize = 10.sp
             )
           } else {
@@ -882,8 +882,8 @@ fun AiThinkingIndicator(isStreaming: Boolean = false) {
 
     Surface(
       shape = RoundedCornerShape(12.dp),
-      color = BlackSurfaceVariant,
-      border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.2f))
+      color = LightSurfaceVariant,
+      border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.3f))
     ) {
       Row(
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -892,7 +892,7 @@ fun AiThinkingIndicator(isStreaming: Boolean = false) {
       ) {
         Text(
           text = if (isStreaming) "AI Stylist is typing" else "AI Stylist is thinking",
-          color = TextSecondaryDark,
+          color = TextSecondaryLight,
           fontSize = 11.sp
         )
         Spacer(modifier = Modifier.width(4.dp))
@@ -925,7 +925,7 @@ private val previewMessages = listOf(
 @Preview(name = "AI Chat - Default", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
 private fun AiAssistantDialogDefaultPreview() {
-  ArshadCollectionTheme(darkTheme = true) {
+  ArshadCollectionTheme(darkTheme = false) {
     AiAssistantDialogContent(
       messages = previewMessages.take(2),
       isThinking = false,
@@ -942,8 +942,8 @@ private fun AiAssistantDialogDefaultPreview() {
 @Preview(name = "AI Chat - Mobile Keyboard Open", showBackground = true, widthDp = 390, heightDp = 844)
 @Composable
 private fun AiAssistantDialogKeyboardOpenPreview() {
-  ArshadCollectionTheme(darkTheme = true) {
-    Box(modifier = Modifier.fillMaxSize().background(BlackMain)) {
+  ArshadCollectionTheme(darkTheme = false) {
+    Box(modifier = Modifier.fillMaxSize().background(PureWhite)) {
       AiAssistantDialogContent(
         messages = previewMessages,
         isThinking = false,
@@ -961,10 +961,10 @@ private fun AiAssistantDialogKeyboardOpenPreview() {
           .align(Alignment.BottomCenter)
           .fillMaxWidth()
           .height(300.dp)
-          .background(Color(0xFF1F1F1F)),
+          .background(LightSurfaceVariant),
         contentAlignment = Alignment.Center
       ) {
-        Text("Simulated Mobile Keyboard", color = TextSecondaryDark, fontSize = 13.sp)
+        Text("Simulated Mobile Keyboard", color = TextSecondaryLight, fontSize = 13.sp)
       }
     }
   }

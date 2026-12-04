@@ -9,7 +9,6 @@ import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.ArshadDatabase
-import com.example.data.model.User
 import com.example.data.repository.ArshadRepository
 import com.example.data.supabase.SupabaseClient
 import com.example.data.supabase.SupabaseConfig
@@ -108,52 +107,29 @@ class PushNotificationSystemTest {
   }
 
   @Test
-  fun repository_rejectsNonAdminBroadcastsAndPreventsDuplicatesForAdmin() = runBlocking {
-    val guestUser: User? = null
-    val customerUser = User(id = 2, uid = "cust_1", email = "c@example.com", username = "cust", role = "customer")
-    val adminUser = User(id = 1, uid = "admin_1", email = "info@arshadcollection.store", username = "arshad_admin", role = "admin")
-
-    val guestResult = repository.publishAdminNotification(
-      title = "Flash Sale",
-      message = "20% Off Everything",
-      actingUser = guestUser
-    )
-    assertTrue(guestResult.isFailure)
-    assertTrue(guestResult.exceptionOrNull() is SecurityException)
-
-    val customerResult = repository.publishAdminNotification(
-      title = "Flash Sale",
-      message = "20% Off Everything",
-      actingUser = customerUser
-    )
-    assertTrue(customerResult.isFailure)
-    assertTrue(customerResult.exceptionOrNull() is SecurityException)
-
-    val adminResult = repository.publishAdminNotification(
+  fun repository_insertsNotificationsAndPreventsDuplicates() = runBlocking {
+    val firstInsert = repository.insertNotification(
       title = "Eid Collection Live",
       message = "Explore new luxury kurtas with nationwide delivery.",
       type = "ANNOUNCEMENT",
-      actingUser = adminUser
+      remoteId = "notif_eid_1",
+      dedupKey = "dedup_notif_eid_1"
     )
-    assertTrue(adminResult.isSuccess)
-    val dispatch = adminResult.getOrThrow()
-
-    // Admin's own device dedup key is marked processed so Realtime/FCM echoes do not duplicate
-    assertTrue(PushNotificationManager.hasDedupKeyProcessed(context, dispatch.dedupKey))
+    assertTrue(firstInsert)
 
     // Second identical insert by remoteId/dedupKey is rejected by Room deduplication
     val dupInsert = repository.insertNotification(
       title = "Eid Collection Live",
       message = "Explore new luxury kurtas with nationwide delivery.",
       type = "ANNOUNCEMENT",
-      remoteId = dispatch.remoteId,
-      dedupKey = dispatch.dedupKey
+      remoteId = "notif_eid_1",
+      dedupKey = "dedup_notif_eid_1"
     )
     assertFalse(dupInsert)
 
     val allNotifs = repository.allNotifications.first()
     assertEquals(1, allNotifs.size)
-    assertEquals(dispatch.remoteId, allNotifs.first().remoteId)
+    assertEquals("notif_eid_1", allNotifs.first().remoteId)
   }
 
   @Test

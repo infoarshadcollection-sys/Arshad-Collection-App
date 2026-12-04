@@ -25,7 +25,6 @@ object FirebaseCollections {
   const val STORE_CONFIG_DOC_ID = "store_config"
   const val RETURN_EXCHANGE_REQUESTS = "return_exchange_requests"
   const val ACCOUNT_DELETION_REQUESTS = "account_deletion_requests"
-  const val ADMINS = "admins"
 }
 
 @Keep
@@ -74,49 +73,6 @@ object FirebaseModelsMapper {
 
   // --- Flash Sales ---
 
-  fun toFlashSaleCreateMap(sale: FlashSale): Map<String, Any> {
-    return toFlashSaleMutableMap(sale) + mapOf(
-      "createdAt" to FieldValue.serverTimestamp()
-    )
-  }
-
-  fun toFlashSaleUpdateMap(sale: FlashSale): Map<String, Any> {
-    return toFlashSaleMutableMap(sale)
-  }
-
-  private fun toFlashSaleMutableMap(sale: FlashSale): Map<String, Any> {
-    val itemsList = sale.items.map { item ->
-      val pct = if (item.discountPercent > 0) {
-        item.discountPercent
-      } else {
-        FlashSaleCalculator.computeDiscountPercent(item.originalPrice, item.salePrice)
-      }
-      mapOf(
-        "productId" to item.productId,
-        "productSupabaseId" to item.productSupabaseId,
-        "productName" to item.productName,
-        "productImage" to item.productImage,
-        "originalPrice" to item.originalPrice,
-        "discountPercent" to pct,
-        "salePrice" to item.salePrice,
-        "isItemActive" to item.isItemActive
-      )
-    }
-    return mapOf(
-      "title" to sale.title.trim().take(120),
-      "startTimeMs" to sale.startTimeMs,
-      "endTimeMs" to sale.endTimeMs,
-      "isManuallyActive" to sale.isManuallyActive,
-      "items" to itemsList,
-      "updatedAt" to FieldValue.serverTimestamp()
-    )
-  }
-
-  fun toFlashSaleToggleMap(isManuallyActive: Boolean): Map<String, Any> = mapOf(
-    "isManuallyActive" to isManuallyActive,
-    "updatedAt" to FieldValue.serverTimestamp()
-  )
-
   @Suppress("UNCHECKED_CAST")
   fun flashSaleFromSnapshot(snapshot: DocumentSnapshot): FlashSale? {
     if (!snapshot.exists()) return null
@@ -157,27 +113,6 @@ object FirebaseModelsMapper {
 
   // --- Homepage Banners ---
 
-  fun toBannerCreateMap(banner: HomeBanner): Map<String, Any> {
-    return toBannerMutableMap(banner) + mapOf(
-      "createdAt" to FieldValue.serverTimestamp()
-    )
-  }
-
-  fun toBannerUpdateMap(banner: HomeBanner): Map<String, Any> {
-    return toBannerMutableMap(banner)
-  }
-
-  private fun toBannerMutableMap(banner: HomeBanner): Map<String, Any> = mapOf(
-    "title" to banner.title.trim().take(120),
-    "subtitle" to banner.subtitle.trim().take(300),
-    "buttonText" to banner.buttonText.trim().ifBlank { "Shop Now" }.take(40),
-    "targetCategory" to banner.targetCategory.trim().ifBlank { "men" }.take(80),
-    "imageResName" to banner.imageResName.trim().take(1000),
-    "sortOrder" to banner.sortOrder.coerceIn(0, 10000),
-    "isActive" to banner.isActive,
-    "updatedAt" to FieldValue.serverTimestamp()
-  )
-
   fun bannerFromSnapshot(snapshot: DocumentSnapshot): HomeBanner? {
     if (!snapshot.exists()) return null
     val data = snapshot.data ?: return null
@@ -197,31 +132,9 @@ object FirebaseModelsMapper {
     )
   }
 
-  // --- Coupons (Android Admin Discount Coupons) ---
+  // --- Coupons ---
 
   fun normalizeCouponCode(code: String): String = code.trim().uppercase(Locale.ROOT)
-
-  fun toCouponCreateMap(coupon: Coupon): Map<String, Any> {
-    return toCouponMutableMap(coupon) + mapOf(
-      "createdAt" to FieldValue.serverTimestamp()
-    )
-  }
-
-  fun toCouponUpdateMap(coupon: Coupon): Map<String, Any> {
-    return toCouponMutableMap(coupon)
-  }
-
-  private fun toCouponMutableMap(coupon: Coupon): Map<String, Any> = mapOf(
-    "code" to normalizeCouponCode(coupon.code),
-    "discountType" to coupon.discountType.name,
-    "discountValue" to coupon.discountValue,
-    "minOrderAmount" to coupon.minOrderAmount.coerceAtLeast(0.0),
-    "maxDiscount" to coupon.maxDiscount.coerceAtLeast(0.0),
-    "expiryDate" to coupon.expiryDate.trim().take(40),
-    "usageLimit" to coupon.usageLimit.coerceAtLeast(0),
-    "isActive" to coupon.isActive,
-    "updatedAt" to FieldValue.serverTimestamp()
-  )
 
   fun couponFromSnapshot(snapshot: DocumentSnapshot): Coupon? {
     if (!snapshot.exists()) return null
@@ -243,37 +156,6 @@ object FirebaseModelsMapper {
   }
 
   // --- App-Specific Store Settings (Singleton doc app_settings/store_config) ---
-
-  fun toAppSettingsMap(settings: AppSettings): Map<String, Any> = mapOf(
-    "whatsappNumber" to settings.whatsappNumber.trim().take(40),
-    "supportEmail" to settings.supportEmail.trim().take(160),
-    "currencySymbol" to settings.currencySymbol.trim().ifBlank { "PKR" }.take(12),
-    "defaultDeliveryFee" to settings.defaultDeliveryFee.coerceAtLeast(0.0),
-    "freeDeliveryThreshold" to settings.freeDeliveryThreshold.coerceAtLeast(0.0),
-    "isFreeDeliveryEnabled" to settings.isFreeDeliveryEnabled,
-    "freeDeliveryProgressMessage" to settings.freeDeliveryProgressMessage.take(240),
-    "freeDeliveryUnlockedMessage" to settings.freeDeliveryUnlockedMessage.take(240),
-    "isMaintenanceMode" to settings.isMaintenanceMode,
-    "aboutText" to settings.aboutText.take(3000),
-    "tagline" to settings.tagline.take(160),
-    "ownerName" to settings.ownerName.take(120),
-    "storeLocation" to settings.storeLocation.take(200),
-    "websiteUrl" to settings.websiteUrl.take(300),
-    "isCodEnabled" to settings.isCodEnabled,
-    "isBankTransferEnabled" to settings.isBankTransferEnabled,
-    "isJazzCashEnabled" to settings.isJazzCashEnabled,
-    "isEasyPaisaEnabled" to settings.isEasyPaisaEnabled,
-    "bankName" to settings.bankName.take(160),
-    "bankAccountTitle" to settings.bankAccountTitle.take(160),
-    "bankAccountNumber" to settings.bankAccountNumber.take(80),
-    "bankIban" to settings.bankIban.take(80),
-    "jazzCashNumber" to settings.jazzCashNumber.take(40),
-    "jazzCashAccountTitle" to settings.jazzCashAccountTitle.take(160),
-    "easyPaisaNumber" to settings.easyPaisaNumber.take(40),
-    "easyPaisaAccountTitle" to settings.easyPaisaAccountTitle.take(160),
-    "paymentInstructions" to settings.paymentInstructions.take(500),
-    "updatedAt" to FieldValue.serverTimestamp()
-  )
 
   fun appSettingsFromSnapshot(snapshot: DocumentSnapshot): AppSettings? {
     if (!snapshot.exists()) return null
@@ -331,12 +213,6 @@ object FirebaseModelsMapper {
     "updatedAt" to FieldValue.serverTimestamp()
   )
 
-  fun toReturnStatusUpdateMap(status: String, adminNotes: String): Map<String, Any> = mapOf(
-    "status" to status.trim().uppercase(Locale.ROOT),
-    "adminNotes" to adminNotes.trim().take(1000),
-    "updatedAt" to FieldValue.serverTimestamp()
-  )
-
   fun returnRequestFromSnapshot(snapshot: DocumentSnapshot): ReturnExchangeRequest? {
     if (!snapshot.exists()) return null
     val d = snapshot.data ?: return null
@@ -367,13 +243,6 @@ object FirebaseModelsMapper {
     "status" to "PENDING_REVIEW",
     "adminNotes" to "",
     "createdAt" to FieldValue.serverTimestamp(),
-    "updatedAt" to FieldValue.serverTimestamp()
-  )
-
-  fun toAccountDeletionStatusUpdateMap(status: String, adminNotes: String): Map<String, Any> = mapOf(
-    "status" to status.trim().uppercase(Locale.ROOT),
-    "adminNotes" to adminNotes.trim().take(1000),
-    "reviewedAt" to FieldValue.serverTimestamp(),
     "updatedAt" to FieldValue.serverTimestamp()
   )
 

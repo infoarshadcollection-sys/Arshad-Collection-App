@@ -18,7 +18,7 @@ android {
     applicationId = "com.aistudio.arshadcollection.shop"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8
+    versionCode = 9
     versionName = "8.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -158,4 +158,12 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
+}
+
+// UnitTest and AndroidTest sources contain no Room annotations; skipping KSP for test source sets
+// avoids KSP2's empty-run AWT-EventQueue-0 disposal NPE race and speeds up unit test builds.
+tasks.matching {
+  it.name.startsWith("ksp") && (it.name.contains("UnitTest") || it.name.contains("AndroidTest"))
+}.configureEach {
+  enabled = false
 }

@@ -90,7 +90,7 @@ fun ForgotPasswordScreen(
   Box(
     modifier = Modifier
       .fillMaxSize()
-      .background(MaterialTheme.colorScheme.background)
+      .background(PureWhite)
   ) {
     Column(
       modifier = Modifier
@@ -109,7 +109,7 @@ fun ForgotPasswordScreen(
 
       Text(
         text = "Password Recovery",
-        color = Color.White,
+        color = PureBlack,
         fontSize = 22.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = 0.5.sp
@@ -117,7 +117,7 @@ fun ForgotPasswordScreen(
 
       Text(
         text = "Arshad Collection™ Account Security",
-        color = GoldPrimary,
+        color = GoldDark,
         fontSize = 13.sp,
         textAlign = TextAlign.Center,
         modifier = Modifier.padding(top = 4.dp, bottom = 20.dp)
@@ -144,8 +144,8 @@ fun ForgotPasswordScreen(
         modifier = Modifier
           .fillMaxWidth()
           .widthIn(max = 480.dp),
-        colors = CardDefaults.cardColors(containerColor = BlackCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.35f)),
+        colors = CardDefaults.cardColors(containerColor = PureWhite),
+        border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
         shape = RoundedCornerShape(18.dp)
       ) {
         Column(
@@ -197,7 +197,7 @@ fun ForgotPasswordScreen(
           if (step == 1) {
             Text(
               text = "Enter your registered email address. We will verify your account and send a 6-digit verification code to your email inbox.",
-              color = TextSecondaryDark,
+              color = TextSecondaryLight,
               fontSize = 13.sp,
               lineHeight = 18.sp
             )
@@ -235,11 +235,13 @@ fun ForgotPasswordScreen(
               ),
               colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = GoldPrimary,
-                unfocusedBorderColor = Color.DarkGray,
-                focusedLabelColor = GoldPrimary,
-                unfocusedLabelColor = TextSecondaryDark,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
+                unfocusedBorderColor = LightCardBorder,
+                focusedLabelColor = GoldDark,
+                unfocusedLabelColor = TextSecondaryLight,
+                focusedTextColor = PureBlack,
+                unfocusedTextColor = PureBlack,
+                focusedContainerColor = PureWhite,
+                unfocusedContainerColor = PureWhite,
                 cursorColor = GoldPrimary
               ),
               modifier = Modifier
@@ -260,7 +262,7 @@ fun ForgotPasswordScreen(
               enabled = !isLoading,
               colors = ButtonDefaults.buttonColors(
                 containerColor = GoldPrimary,
-                contentColor = BlackMain,
+                contentColor = PureBlack,
                 disabledContainerColor = GoldPrimary.copy(alpha = 0.5f)
               ),
               shape = RoundedCornerShape(12.dp),
@@ -271,7 +273,7 @@ fun ForgotPasswordScreen(
             ) {
               if (isLoading) {
                 CircularProgressIndicator(
-                  color = BlackMain,
+                  color = PureBlack,
                   strokeWidth = 2.dp,
                   modifier = Modifier.size(22.dp)
                 )
@@ -290,21 +292,21 @@ fun ForgotPasswordScreen(
           // STEP 2: Enter 6-Digit OTP
           if (step == 2) {
             Surface(
-              color = GoldPrimary.copy(alpha = 0.10f),
+              color = LightGoldTint,
               shape = RoundedCornerShape(10.dp),
-              border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.3f)),
+              border = androidx.compose.foundation.BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
               modifier = Modifier.fillMaxWidth()
             ) {
               Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                   text = "Code sent to: $registeredEmail",
-                  color = GoldPrimary,
+                  color = GoldDark,
                   fontWeight = FontWeight.SemiBold,
                   fontSize = 13.sp
                 )
                 Text(
                   text = "Please check your inbox (and spam folder). Code is valid for 15 minutes.",
-                  color = TextSecondaryDark,
+                  color = TextSecondaryLight,
                   fontSize = 12.sp
                 )
               }
@@ -343,11 +345,13 @@ fun ForgotPasswordScreen(
               ),
               colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = GoldPrimary,
-                unfocusedBorderColor = Color.DarkGray,
-                focusedLabelColor = GoldPrimary,
-                unfocusedLabelColor = TextSecondaryDark,
-                focusedTextColor = GoldPrimary,
-                unfocusedTextColor = Color.White,
+                unfocusedBorderColor = LightCardBorder,
+                focusedLabelColor = GoldDark,
+                unfocusedLabelColor = TextSecondaryLight,
+                focusedTextColor = PureBlack,
+                unfocusedTextColor = PureBlack,
+                focusedContainerColor = PureWhite,
+                unfocusedContainerColor = PureWhite,
                 cursorColor = GoldPrimary
               ),
               textStyle = LocalTextStyle.current.copy(
@@ -369,7 +373,7 @@ fun ForgotPasswordScreen(
             ) {
               Text(
                 text = "Change Email",
-                color = TextSecondaryDark,
+                color = TextSecondaryLight,
                 fontSize = 12.sp,
                 modifier = Modifier.clickable {
                   viewModel.forgotPasswordStep.value = 1
@@ -379,7 +383,7 @@ fun ForgotPasswordScreen(
               if (canResend) {
                 Text(
                   text = "Resend Code",
-                  color = GoldPrimary,
+                  color = GoldDark,
                   fontSize = 12.sp,
                   fontWeight = FontWeight.Bold,
                   modifier = Modifier.clickable {
@@ -391,7 +395,7 @@ fun ForgotPasswordScreen(
               } else {
                 Text(
                   text = "Resend in ${resendTimer}s",
-                  color = TextMutedDark,
+                  color = TextMutedLight,
                   fontSize = 12.sp
                 )
               }
@@ -409,7 +413,7 @@ fun ForgotPasswordScreen(
               enabled = !isLoading && otpCode.length == 6,
               colors = ButtonDefaults.buttonColors(
                 containerColor = GoldPrimary,
-                contentColor = BlackMain,
+                contentColor = PureBlack,
                 disabledContainerColor = GoldPrimary.copy(alpha = 0.5f)
               ),
               shape = RoundedCornerShape(12.dp),
@@ -420,7 +424,7 @@ fun ForgotPasswordScreen(
             ) {
               if (isLoading) {
                 CircularProgressIndicator(
-                  color = BlackMain,
+                  color = PureBlack,
                   strokeWidth = 2.dp,
                   modifier = Modifier.size(22.dp)
                 )
@@ -438,7 +442,7 @@ fun ForgotPasswordScreen(
 
             Text(
               text = "Create a new strong password for your account.",
-              color = TextSecondaryDark,
+              color = TextSecondaryLight,
               fontSize = 13.sp
             )
 
@@ -474,11 +478,13 @@ fun ForgotPasswordScreen(
               ),
               colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = GoldPrimary,
-                unfocusedBorderColor = Color.DarkGray,
-                focusedLabelColor = GoldPrimary,
-                unfocusedLabelColor = TextSecondaryDark,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
+                unfocusedBorderColor = LightCardBorder,
+                focusedLabelColor = GoldDark,
+                unfocusedLabelColor = TextSecondaryLight,
+                focusedTextColor = PureBlack,
+                unfocusedTextColor = PureBlack,
+                focusedContainerColor = PureWhite,
+                unfocusedContainerColor = PureWhite,
                 cursorColor = GoldPrimary
               ),
               modifier = Modifier
@@ -498,16 +504,16 @@ fun ForgotPasswordScreen(
                     fontSize = 11.sp,
                     color = when (strength.score) {
                       1 -> RedDiscount
-                      2 -> Color(0xFFFF9800)
-                      3 -> GoldPrimary
-                      else -> WhatsAppGreen
+                      2 -> Color(0xFFD97706)
+                      3 -> GoldDark
+                      else -> Color(0xFF059669)
                     },
                     fontWeight = FontWeight.SemiBold
                   )
                   Text(
                     text = "${(strength.progress * 100).toInt()}%",
                     fontSize = 11.sp,
-                    color = TextSecondaryDark
+                    color = TextSecondaryLight
                   )
                 }
                 LinearProgressIndicator(
@@ -518,11 +524,11 @@ fun ForgotPasswordScreen(
                     .clip(RoundedCornerShape(2.dp)),
                   color = when (strength.score) {
                     1 -> RedDiscount
-                    2 -> Color(0xFFFF9800)
+                    2 -> Color(0xFFD97706)
                     3 -> GoldPrimary
-                    else -> WhatsAppGreen
+                    else -> Color(0xFF059669)
                   },
-                  trackColor = BlackDivider
+                  trackColor = LightDivider
                 )
               }
             }
@@ -548,7 +554,7 @@ fun ForgotPasswordScreen(
                   modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Suggest Strong Password", color = GoldPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Suggest Strong Password", color = GoldDark, fontSize = 12.sp, fontWeight = FontWeight.Bold)
               }
             }
 
@@ -598,11 +604,13 @@ fun ForgotPasswordScreen(
               ),
               colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = GoldPrimary,
-                unfocusedBorderColor = Color.DarkGray,
-                focusedLabelColor = GoldPrimary,
-                unfocusedLabelColor = TextSecondaryDark,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
+                unfocusedBorderColor = LightCardBorder,
+                focusedLabelColor = GoldDark,
+                unfocusedLabelColor = TextSecondaryLight,
+                focusedTextColor = PureBlack,
+                unfocusedTextColor = PureBlack,
+                focusedContainerColor = PureWhite,
+                unfocusedContainerColor = PureWhite,
                 cursorColor = GoldPrimary
               ),
               modifier = Modifier
@@ -626,7 +634,7 @@ fun ForgotPasswordScreen(
               enabled = !isLoading,
               colors = ButtonDefaults.buttonColors(
                 containerColor = GoldPrimary,
-                contentColor = BlackMain,
+                contentColor = PureBlack,
                 disabledContainerColor = GoldPrimary.copy(alpha = 0.5f)
               ),
               shape = RoundedCornerShape(12.dp),
@@ -637,7 +645,7 @@ fun ForgotPasswordScreen(
             ) {
               if (isLoading) {
                 CircularProgressIndicator(
-                  color = BlackMain,
+                  color = PureBlack,
                   strokeWidth = 2.dp,
                   modifier = Modifier.size(22.dp)
                 )
@@ -660,21 +668,21 @@ fun ForgotPasswordScreen(
                 modifier = Modifier
                   .size(64.dp)
                   .clip(CircleShape)
-                  .background(WhatsAppGreen.copy(alpha = 0.15f))
-                  .border(2.dp, WhatsAppGreen, CircleShape),
+                  .background(Color(0xFFECFDF5))
+                  .border(2.dp, Color(0xFF10B981), CircleShape),
                 contentAlignment = Alignment.Center
               ) {
                 Icon(
                   imageVector = Icons.Filled.Check,
                   contentDescription = "Success",
-                  tint = WhatsAppGreen,
+                  tint = Color(0xFF059669),
                   modifier = Modifier.size(36.dp)
                 )
               }
 
               Text(
                 text = "Password Reset Complete!",
-                color = Color.White,
+                color = PureBlack,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
                 textAlign = TextAlign.Center
@@ -682,7 +690,7 @@ fun ForgotPasswordScreen(
 
               Text(
                 text = "Your password has been successfully updated. You can now log into your Arshad Collection account with your new credentials.",
-                color = TextSecondaryDark,
+                color = TextSecondaryLight,
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center,
                 lineHeight = 18.sp
@@ -695,7 +703,7 @@ fun ForgotPasswordScreen(
                 },
                 colors = ButtonDefaults.buttonColors(
                   containerColor = GoldPrimary,
-                  contentColor = BlackMain
+                  contentColor = PureBlack
                 ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
@@ -725,13 +733,13 @@ fun ForgotPasswordScreen(
           Icon(
             imageVector = Icons.Default.ArrowBack,
             contentDescription = null,
-            tint = GoldPrimary,
+            tint = GoldDark,
             modifier = Modifier.size(16.dp)
           )
           Spacer(modifier = Modifier.width(6.dp))
           Text(
             text = "Back to Login",
-            color = GoldPrimary,
+            color = GoldDark,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold
           )
@@ -753,28 +761,28 @@ private fun StepDot(stepNumber: Int, currentStep: Int, label: String) {
         .clip(CircleShape)
         .background(
           when {
-            isCompleted -> WhatsAppGreen
+            isCompleted -> Color(0xFF059669)
             isCurrent -> GoldPrimary
-            else -> BlackSurfaceVariant
+            else -> LightSurfaceVariant
           }
         )
         .border(
           1.dp,
           when {
-            isCompleted -> WhatsAppGreen
+            isCompleted -> Color(0xFF059669)
             isCurrent -> GoldPrimary
-            else -> Color.Gray
+            else -> LightCardBorder
           },
           CircleShape
         ),
       contentAlignment = Alignment.Center
     ) {
       if (isCompleted) {
-        Icon(Icons.Filled.Check, contentDescription = null, tint = BlackMain, modifier = Modifier.size(16.dp))
+        Icon(Icons.Filled.Check, contentDescription = null, tint = PureWhite, modifier = Modifier.size(16.dp))
       } else {
         Text(
           text = stepNumber.toString(),
-          color = if (isCurrent) BlackMain else Color.White,
+          color = PureBlack,
           fontSize = 12.sp,
           fontWeight = FontWeight.Bold
         )
@@ -782,7 +790,7 @@ private fun StepDot(stepNumber: Int, currentStep: Int, label: String) {
     }
     Text(
       text = label,
-      color = if (isCurrent || isCompleted) Color.White else TextMutedDark,
+      color = if (isCurrent || isCompleted) PureBlack else TextMutedLight,
       fontSize = 10.sp,
       fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal
     )
@@ -796,6 +804,6 @@ private fun StepLine(isActive: Boolean) {
       .width(36.dp)
       .height(2.dp)
       .padding(horizontal = 4.dp)
-      .background(if (isActive) GoldPrimary else BlackDivider)
+      .background(if (isActive) GoldPrimary else LightDivider)
   )
 }
